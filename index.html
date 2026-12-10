@@ -336,17 +336,151 @@
       font-size: 0.76rem;
       background: rgba(157, 78, 221, 0.16);
       border-left: 3px solid var(--primary-light);
-      padding: 5px 7px;
+      padding: 6px 8px;
       border-radius: 0 6px 6px 0;
       color: #ece3fd;
-      line-height: 1.3;
+      line-height: 1.45;
       margin-top: 3px;
       display: flex;
       align-items: center;
       gap: 8px;
     }
-    .source-thumb { width: 24px; height: 24px; object-fit: contain; flex-shrink: 0; }
+    .source-thumb { width: 26px; height: 26px; object-fit: contain; flex-shrink: 0; }
     .source-tag { font-weight: bold; color: var(--accent-gold); }
+
+    /* Interactive Recipe Ingredient Buttons */
+    .recipe-ing-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      background: rgba(76, 201, 240, 0.14);
+      border: 1px solid rgba(76, 201, 240, 0.48);
+      color: #d9f6ff;
+      padding: 1px 7px;
+      margin: 1px 2px;
+      border-radius: 5px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .recipe-ing-btn:hover {
+      background: rgba(255, 209, 102, 0.25);
+      border-color: var(--accent-gold);
+      color: var(--accent-gold);
+      transform: translateY(-1px);
+    }
+    .recipe-ing-btn:active {
+      transform: translateY(0);
+    }
+
+    /* Ingredient Source Floating Popover */
+    .ing-popover {
+      position: fixed;
+      z-index: 2500;
+      width: 340px;
+      max-width: calc(100vw - 24px);
+      background: #171a30;
+      border: 1px solid var(--accent-gold);
+      border-radius: 12px;
+      padding: 14px;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.85), 0 0 16px rgba(255, 209, 102, 0.2);
+      display: none;
+      flex-direction: column;
+      gap: 9px;
+      animation: popFade 0.14s ease-out;
+    }
+    .ing-popover.active { display: flex; }
+    @keyframes popFade {
+      from { opacity: 0; transform: scale(0.96); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .ing-pop-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--border-color);
+      padding-bottom: 8px;
+    }
+    .ing-pop-title-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .ing-pop-thumb {
+      width: 42px;
+      height: 42px;
+      object-fit: contain;
+      background: var(--card-inner);
+      border: 1px solid var(--border-color);
+      border-radius: 8px;
+      padding: 3px;
+      flex-shrink: 0;
+    }
+    .ing-pop-title {
+      font-size: 0.98rem;
+      font-weight: bold;
+      color: var(--accent-gold);
+    }
+    .ing-pop-cat {
+      font-size: 0.74rem;
+      color: var(--accent-blue);
+      font-weight: 600;
+    }
+    .ing-pop-close {
+      background: var(--card-inner);
+      border: 1px solid var(--border-color);
+      color: var(--text-muted);
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      font-size: 1rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ing-pop-close:hover {
+      color: #fff;
+      border-color: var(--accent-gold);
+    }
+    .ing-pop-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.8rem;
+    }
+    .ing-pop-row {
+      background: var(--card-inner);
+      padding: 6px 9px;
+      border-radius: 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border-left: 3px solid var(--accent-green);
+    }
+    .ing-pop-row.grow-row { border-left-color: var(--accent-gold); }
+    .ing-pop-row.price-row { border-left-color: var(--accent-blue); }
+    .ing-pop-label {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      color: var(--text-muted);
+      font-weight: bold;
+    }
+    .ing-pop-val {
+      color: #fff;
+      line-height: 1.35;
+    }
+    .ing-pop-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      max-height: 130px;
+      overflow-y: auto;
+      padding-top: 3px;
+    }
 
     .maxed-badge {
       display: none;
@@ -785,6 +919,21 @@
     <main class="museum-grid" id="museumContainer"></main>
   </div>
 
+  <!-- INGREDIENT / RECIPE ITEM SOURCE POPOVER -->
+  <div class="ing-popover" id="ingredientPopover" role="dialog" aria-modal="false">
+    <div class="ing-pop-header">
+      <div class="ing-pop-title-group">
+        <img id="ingPopThumb" class="ing-pop-thumb" src="" referrerpolicy="no-referrer" alt="" onerror="this.style.display='none'" />
+        <div>
+          <div class="ing-pop-title" id="ingPopTitle">Ingredient</div>
+          <div class="ing-pop-cat" id="ingPopCat">Category</div>
+        </div>
+      </div>
+      <button class="ing-pop-close" onclick="closeIngredientPopover()" title="Close">&times;</button>
+    </div>
+    <div class="ing-pop-grid" id="ingPopBody"></div>
+  </div>
+
   <!-- ONLINE AUTH & CLOUD CONFIG MODAL -->
   <div class="modal-overlay" id="authModal">
     <div class="auth-modal">
@@ -1081,18 +1230,24 @@
         fetchSheetTab("Mounts")
       ]);
 
-      // --- A. BUILD MASTER ITEM DATABASE ---
+      // --- A. BUILD MASTER ITEM DATABASE (WITH RICH POPOVER METADATA) ---
       const db = {};
 
       // 1. Meals: [0: Name, 1: Ingredients, 2: Stars]
       meals.slice(1).forEach(r => {
         const name = (r[0] || "").trim();
         if (!name || name.startsWith("Last Updated")) return;
-        const ing = (r[1] || "").replace(/\n/g, " + ").trim();
+        const rawIng = (r[1] || "").trim();
+        const ingList = rawIng ? rawIng.split(/\n|\+|,/).map(s => s.trim()).filter(Boolean) : [];
+        const ing = ingList.join(" + ");
         const stars = (r[2] || "").trim();
         db[name] = {
           type: stars ? `Meal (${stars}★)` : "Meal",
-          info: ing ? `Cooking: ${ing}` : "Cooking Recipe"
+          info: ing ? `Cooking: ${ing}` : "Cooking Recipe",
+          recipePrefix: "Cooking:",
+          recipeItems: ingList,
+          source: "Chez Remy / Cooking Station",
+          location: "Any Cooking Station (requires Coal Ore)"
         };
       });
 
@@ -1104,7 +1259,10 @@
         const loc = (r[3] || "").replace(/\n/g, ", ").trim();
         db[name] = {
           type: name.toLowerCase().startsWith("shiny") ? "Gem (Rare)" : "Gem",
-          info: `Mining: ${loc || "Various Biomes"}${sell ? ` (Sell: ${sell} Coins)` : ""}`
+          info: `Mining: ${loc || "Various Biomes"}${sell ? ` (Sell: ${sell} Coins)` : ""}`,
+          source: "Mining Rock Spots (Royal Pickaxe)",
+          location: loc || "Various Biomes",
+          sell: sell ? `${sell} Coins` : ""
         };
       });
 
@@ -1117,7 +1275,10 @@
         const loc = (r[4] || "").replace(/\n/g, ", ").trim();
         db[name] = {
           type: "Flower",
-          info: `Foraging: ${loc || "Valley"}${maxSpawn ? ` (Max ${maxSpawn} spawn)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`
+          info: `Foraging: ${loc || "Valley"}${maxSpawn ? ` (Max ${maxSpawn} spawn)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`,
+          source: `Wild Foraging${maxSpawn ? ` (Max ${maxSpawn} spawn at once)` : ""}`,
+          location: loc || "Valley",
+          sell: sell ? `${sell} Coins` : ""
         };
       });
 
@@ -1125,10 +1286,16 @@
       crafting.slice(1).forEach(r => {
         const name = (r[1] || r[0] || "").trim();
         if (!name || name.startsWith("Last Updated")) return;
-        const recipe = (r[2] || "").replace(/\n/g, " + ").trim();
+        const rawRecipe = (r[2] || "").trim();
+        const recipeItems = rawRecipe ? rawRecipe.split(/\n|\+|,/).map(s => s.trim()).filter(Boolean) : [];
+        const recipe = recipeItems.join(" + ");
         db[name] = {
           type: "Crafting",
-          info: recipe ? `Crafting Station: ${recipe}` : "Crafting Item"
+          info: recipe ? `Crafting Station: ${recipe}` : "Crafting Item",
+          recipePrefix: "Crafting Station:",
+          recipeItems: recipeItems,
+          source: "Crafting Station",
+          location: "Any Crafting Station"
         };
       });
 
@@ -1138,10 +1305,17 @@
         if (!name || name.startsWith("Last Updated")) return;
         const cat = (r[2] || "Refined Material").trim();
         const sell = (r[3] || "").trim();
-        const recipe = (r[5] || r[2] || "").replace(/\n/g, " + ").trim();
+        const rawRecipe = (r[5] || "").trim();
+        const recipeItems = rawRecipe ? rawRecipe.split(/\n|\+|,/).map(s => s.trim()).filter(Boolean) : [];
+        const recipe = recipeItems.join(" + ") || cat;
         db[name] = {
           type: cat,
-          info: `Crafting: ${recipe}${sell ? ` (Sell: ${sell} Coins)` : ""}`
+          info: `Crafting: ${recipe}${sell ? ` (Sell: ${sell} Coins)` : ""}`,
+          recipePrefix: "Crafting:",
+          recipeItems: recipeItems,
+          source: "Crafting Station (Refined Material)",
+          location: "Any Crafting Station",
+          sell: sell ? `${sell} Coins` : ""
         };
       });
 
@@ -1154,7 +1328,11 @@
         const loc = (r[5] || "").replace(/\n/g, ", ").trim();
         db[name] = {
           type: "Fish / Seafood",
-          info: `Fishing: ${loc || "Water"}${ripple ? ` (${ripple} Ripple)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`
+          info: `Fishing: ${loc || "Water"}${ripple ? ` (${ripple} Ripple)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`,
+          source: ripple ? `Fishing (${ripple} Ripple)` : "Fishing / Shell Collecting",
+          location: loc || "Water",
+          ripple: ripple,
+          sell: sell ? `${sell} Coins` : ""
         };
       });
 
@@ -1172,15 +1350,28 @@
         const loc = (r[9] || "").replace(/\n/g, ", ").trim();
         const source = (r[10] || "Foraging / Stall").trim();
 
+        const validGrow = grow && grow.toLowerCase() !== "n/a" ? grow : "";
+        const validWater = water && water.toLowerCase() !== "n/a" ? water : "";
+        const validYield = yieldAmt && yieldAmt.toLowerCase() !== "n/a" ? yieldAmt : "";
+        const validBuy = buy && buy.toLowerCase() !== "n/a" ? buy : "";
+        const validSell = sell && sell.toLowerCase() !== "n/a" ? sell : "";
+
         const extra = [];
-        if (grow && grow.toLowerCase() !== "n/a") extra.push(`Grow: ${grow}`);
-        if (water && water.toLowerCase() !== "n/a") extra.push(`Waters: ${water}`);
-        if (yieldAmt && yieldAmt.toLowerCase() !== "n/a") extra.push(`Yield: ${yieldAmt}`);
-        if (buy && buy.toLowerCase() !== "n/a") extra.push(`Buy: ${buy}`);
+        if (validGrow) extra.push(`Grow: ${validGrow}`);
+        if (validWater) extra.push(`Waters: ${validWater}`);
+        if (validYield) extra.push(`Yield: ${validYield}`);
+        if (validBuy) extra.push(`Buy: ${validBuy}`);
 
         db[name] = {
           type: cat,
-          info: `${source}: ${loc || "Valley"}${extra.length ? ` | ${extra.join(" | ")}` : ""}`
+          info: `${source}: ${loc || "Valley"}${extra.length ? ` | ${extra.join(" | ")}` : ""}`,
+          source: source,
+          location: loc || "Valley",
+          grow: validGrow,
+          water: validWater,
+          yield: validYield,
+          buy: validBuy ? `${validBuy} Coins` : "",
+          sell: validSell ? `${validSell} Coins` : ""
         };
 
         if (source.toLowerCase().includes("goofy") && loc) {
@@ -1195,7 +1386,7 @@
           stallMap[biomeKey].items.push({
             name: name,
             cost: buy ? `${buy} Coins${sell ? ` (Sell: ${sell})` : ""}` : (sell ? `Sell: ${sell} Coins` : ""),
-            growTime: grow && grow.toLowerCase() !== "n/a" ? grow : ""
+            growTime: validGrow
           });
         }
       });
@@ -1207,7 +1398,9 @@
         const details = r.slice(2).filter(Boolean).join(" | ").replace(/\n/g, ", ");
         db[name] = {
           type: "Foraging",
-          info: details || "Foraged in the Valley"
+          info: details || "Foraged in the Valley",
+          source: "Wild Foraging",
+          location: details || "Valley"
         };
       });
 
@@ -1355,24 +1548,214 @@
     function findItemInfo(name) {
       if (!name) return null;
       const clean = name.trim().toLowerCase();
-      if (itemDatabase[name]) return itemDatabase[name];
+      if (itemDatabase[name]) return { name, ...itemDatabase[name] };
 
       let key = Object.keys(itemDatabase).find(k => k.toLowerCase() === clean);
-      if (key) return itemDatabase[key];
+      if (key) return { name: key, ...itemDatabase[key] };
 
       if (clean.endsWith("berries")) {
         const singular = clean.replace(/berries$/, "berry");
         key = Object.keys(itemDatabase).find(k => k.toLowerCase() === singular);
-        if (key) return itemDatabase[key];
+        if (key) return { name: key, ...itemDatabase[key] };
       }
       if (clean.endsWith("s")) {
         const singular = clean.slice(0, -1);
         key = Object.keys(itemDatabase).find(k => k.toLowerCase() === singular);
-        if (key) return itemDatabase[key];
+        if (key) return { name: key, ...itemDatabase[key] };
       }
 
       return null;
     }
+
+    // ==========================================
+    // INGREDIENT CLICK POPOVER ENGINE
+    // ==========================================
+    function formatRecipeHtml(info) {
+      if (!info) return "";
+      if (info.recipeItems && info.recipeItems.length > 0) {
+        const buttons = info.recipeItems.map(item => {
+          const safeArg = item.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+          return `<button type="button" class="recipe-ing-btn" onclick="openIngredientPopover(event, '${safeArg}')" title="Click to see where to get ${escapeHtml(item)}">${item}</button>`;
+        }).join(" + ");
+        return `${info.recipePrefix || "Recipe:"} ${buttons}`;
+      }
+      return info.info;
+    }
+
+    window.openIngredientPopover = function(evt, rawItemName) {
+      if (evt) {
+        evt.stopPropagation();
+        evt.preventDefault();
+      }
+
+      const itemName = String(rawItemName || "").trim();
+      const popover = document.getElementById("ingredientPopover");
+      const titleEl = document.getElementById("ingPopTitle");
+      const catEl = document.getElementById("ingPopCat");
+      const bodyEl = document.getElementById("ingPopBody");
+      const thumbEl = document.getElementById("ingPopThumb");
+
+      const cleanedTitle = itemName.replace(/\s*\(\d+\)\s*$/, "").trim();
+      const info = findItemInfo(cleanedTitle);
+
+      titleEl.innerText = cleanedTitle;
+      thumbEl.style.display = "block";
+      thumbEl.src = getWikiImg(`${cleanedTitle}.png`);
+
+      let rowsHtml = "";
+
+      if (cleanedTitle.toLowerCase().startsWith("any ")) {
+        const catKeyword = cleanedTitle.slice(4).trim().toLowerCase();
+        catEl.innerText = "Wildcard Ingredient Category";
+
+        const matchingKeys = Object.keys(itemDatabase).filter(k => {
+          const entry = itemDatabase[k];
+          const t = (entry.type || "").toLowerCase();
+          if (catKeyword.includes("vegetable") && t.includes("vegetable")) return true;
+          if (catKeyword.includes("fruit") && t.includes("fruit")) return true;
+          if (catKeyword.includes("fish") && t.includes("fish")) return true;
+          if (catKeyword.includes("seafood") && (t.includes("seafood") || t.includes("fish"))) return true;
+          if (catKeyword.includes("spice") && (t.includes("spice") || t.includes("herb"))) return true;
+          if (catKeyword.includes("grain") && t.includes("grain")) return true;
+          if (catKeyword.includes("sweet") && t.includes("sweet")) return true;
+          if (catKeyword.includes("dairy") && t.includes("dairy")) return true;
+          return t.includes(catKeyword);
+        }).sort();
+
+        rowsHtml += `
+          <div class="ing-pop-row">
+            <div class="ing-pop-label">How to Use</div>
+            <div class="ing-pop-val">Any ingredient in the <strong>${escapeHtml(cleanedTitle.slice(4))}</strong> category works here. Click one below to see where to get it:</div>
+          </div>
+        `;
+
+        if (matchingKeys.length > 0) {
+          const chips = matchingKeys.slice(0, 24).map(k => {
+            const safeArg = k.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
+            return `<button type="button" class="recipe-ing-btn" onclick="openIngredientPopover(event, '${safeArg}')">${k}</button>`;
+          }).join("");
+          rowsHtml += `
+            <div class="ing-pop-row grow-row">
+              <div class="ing-pop-label">Matching Items (${matchingKeys.length})</div>
+              <div class="ing-pop-chips">${chips}</div>
+            </div>
+          `;
+        }
+      } else if (info) {
+        catEl.innerText = info.type || "Item";
+
+        if (info.source) {
+          const isSeed = info.source.toLowerCase().includes("goofy") || info.grow;
+          rowsHtml += `
+            <div class="ing-pop-row">
+              <div class="ing-pop-label">${isSeed ? "🛒 How to Get / Seed Source" : "📍 How to Get It"}</div>
+              <div class="ing-pop-val"><strong>${escapeHtml(info.source)}</strong></div>
+            </div>
+          `;
+        }
+
+        if (info.location) {
+          rowsHtml += `
+            <div class="ing-pop-row">
+              <div class="ing-pop-label">🗺️ Biome / Where Located</div>
+              <div class="ing-pop-val">${escapeHtml(info.location)}</div>
+            </div>
+          `;
+        }
+
+        if (info.grow || info.water || info.yield) {
+          const growParts = [];
+          if (info.grow) growParts.push(`⏱️ Grow Time: <strong>${escapeHtml(info.grow)}</strong>`);
+          if (info.water) growParts.push(`💧 Waterings: <strong>${escapeHtml(info.water)}</strong>`);
+          if (info.yield) growParts.push(`🌾 Harvest Yield: <strong>${escapeHtml(info.yield)}</strong>`);
+          rowsHtml += `
+            <div class="ing-pop-row grow-row">
+              <div class="ing-pop-label">🌱 Farming & Growth Details</div>
+              <div class="ing-pop-val">${growParts.join("<br>")}</div>
+            </div>
+          `;
+        }
+
+        if (info.recipeItems && info.recipeItems.length > 0) {
+          rowsHtml += `
+            <div class="ing-pop-row grow-row">
+              <div class="ing-pop-label">🛠️ Crafted / Cooked From (Click to Inspect)</div>
+              <div class="ing-pop-val">${formatRecipeHtml(info)}</div>
+            </div>
+          `;
+        }
+
+        if (info.buy || info.sell || info.ripple) {
+          const priceParts = [];
+          if (info.ripple) priceParts.push(`🌊 Ripple Color: <strong>${escapeHtml(info.ripple)}</strong>`);
+          if (info.buy) priceParts.push(`💰 Buy Price: <strong>${escapeHtml(info.buy)}</strong>`);
+          if (info.sell) priceParts.push(`🪙 Sell Price: <strong>${escapeHtml(info.sell)}</strong>`);
+          rowsHtml += `
+            <div class="ing-pop-row price-row">
+              <div class="ing-pop-label">💵 Prices & Details</div>
+              <div class="ing-pop-val">${priceParts.join(" &bull; ")}</div>
+            </div>
+          `;
+        }
+
+        if (!rowsHtml) {
+          rowsHtml = `
+            <div class="ing-pop-row">
+              <div class="ing-pop-label">Details</div>
+              <div class="ing-pop-val">${escapeHtml(info.info)}</div>
+            </div>
+          `;
+        }
+      } else {
+        catEl.innerText = "Valley Item";
+        rowsHtml = `
+          <div class="ing-pop-row">
+            <div class="ing-pop-label">Location / Source</div>
+            <div class="ing-pop-val">Not found in the current sheet tabs—check your Google Sheet or the Dreamlight Valley Wiki.</div>
+          </div>
+        `;
+      }
+
+      bodyEl.innerHTML = rowsHtml;
+      popover.classList.add("active");
+
+      // Position near the clicked button while staying inside the viewport
+      if (evt && evt.currentTarget) {
+        const rect = evt.currentTarget.getBoundingClientRect();
+        const popRect = popover.getBoundingClientRect();
+        let left = rect.left;
+        let top = rect.bottom + 8;
+
+        if (left + popRect.width > window.innerWidth - 12) {
+          left = window.innerWidth - popRect.width - 12;
+        }
+        if (left < 12) left = 12;
+
+        if (top + popRect.height > window.innerHeight - 12) {
+          top = rect.top - popRect.height - 8;
+        }
+        if (top < 12) top = 12;
+
+        popover.style.left = `${left}px`;
+        popover.style.top = `${top}px`;
+      }
+    };
+
+    window.closeIngredientPopover = function() {
+      const popover = document.getElementById("ingredientPopover");
+      if (popover) popover.classList.remove("active");
+    };
+
+    document.addEventListener("click", function(e) {
+      const popover = document.getElementById("ingredientPopover");
+      if (popover && popover.classList.contains("active") && !popover.contains(e.target) && !e.target.closest(".recipe-ing-btn")) {
+        closeIngredientPopover();
+      }
+    });
+
+    document.addEventListener("keydown", function(e) {
+      if (e.key === "Escape") closeIngredientPopover();
+    });
 
     // ==========================================
     // 3. FIREBASE CLOUD SYNC & AUTH ENGINE
@@ -1828,9 +2211,10 @@
       const info = findItemInfo(itemName);
       const imgUrl = getWikiImg(`${itemName}.png`);
       if (info) {
+        const renderedDetails = formatRecipeHtml(info);
         return `
           <img src="${imgUrl}" referrerpolicy="no-referrer" class="source-thumb" onerror="this.style.display='none'"/>
-          <div><span class="source-tag">[${info.type}]</span> ${info.info}</div>
+          <div><span class="source-tag">[${info.type}]</span> ${renderedDetails}</div>
         `;
       }
       return `
@@ -2525,6 +2909,7 @@
     };
 
     window.switchTab = function(tabId, btn) {
+      closeIngredientPopover();
       document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
       document.querySelectorAll(".tab-content").forEach(c => c.classList.remove("active"));
       btn.classList.add("active");
@@ -2592,7 +2977,7 @@
       Object.keys(itemDatabase).forEach(itemName => {
         const item = itemDatabase[itemName];
         if (itemName.toLowerCase().includes(query) || item.type.toLowerCase().includes(query) || item.info.toLowerCase().includes(query)) {
-          matchedResults.push({ title: itemName, tag: item.type, details: item.info, img: getWikiImg(`${itemName}.png`) });
+          matchedResults.push({ title: itemName, tag: item.type, details: formatRecipeHtml(item), img: getWikiImg(`${itemName}.png`) });
         }
       });
 
