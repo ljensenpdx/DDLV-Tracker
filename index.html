@@ -200,9 +200,9 @@
       gap: 10px;
       transition: border-color 0.2s ease;
     }
-    .character-card.maxed {
-      border-color: rgba(255, 209, 102, 0.4);
-      background: linear-gradient(180deg, rgba(255, 209, 102, 0.04) 0%, var(--card-bg) 100%);
+    .character-card.maxed, .companion-card.maxed {
+      border-color: rgba(255, 209, 102, 0.45);
+      background: linear-gradient(180deg, rgba(255, 209, 102, 0.05) 0%, var(--card-bg) 100%);
     }
     .character-card:hover, .critter-card:hover, .stall-card:hover, .museum-card:hover, .horse-card:hover, .companion-card:hover { border-color: var(--primary-light); }
     .hidden { display: none !important; }
@@ -487,6 +487,7 @@
     .horse-header, .companion-header {
       display: flex;
       align-items: center;
+      justify-content: space-between;
       gap: 12px;
       border-bottom: 1px solid var(--border-color);
       padding-bottom: 8px;
@@ -534,14 +535,6 @@
     }
     .stall-title h3 { font-size: 1.05rem; color: var(--accent-gold); }
     .stall-title span { font-size: 0.76rem; color: var(--text-muted); }
-    .stall-upgrades {
-      background: var(--card-inner);
-      padding: 7px 10px;
-      border-radius: 6px;
-      font-size: 0.78rem;
-      color: #ccd0eb;
-      line-height: 1.35;
-    }
     .stall-items-list {
       display: flex;
       flex-direction: column;
@@ -756,11 +749,15 @@
     <main class="horses-grid" id="horsesContainer"></main>
   </div>
 
-  <!-- 4. COMPANIONS TAB -->
+  <!-- 4. COMPANIONS TAB (LEVELS 1–5) -->
   <div id="companionsTab" class="tab-content">
     <div class="sub-bar">
       <span id="companionProgressHeader">🦜 Companions Unlocked: Loading...</span>
-      <span style="color:var(--accent-gold);">Notable & Adventure Companions (Loaded from Companions Sheet)</span>
+      <span style="color:var(--accent-gold);">Levels 1–5: Lvl 2 Gathering Item &bull; Lvl 3 Extra Bag Slots &bull; Lvl 4 Bonus Drops &bull; Lvl 5 Reward</span>
+      <label class="toggle-label">
+        <input type="checkbox" id="hideMaxedCompanionsToggle" onchange="initializeCompanions()">
+        Hide Level 5 (Maxed)
+      </label>
     </div>
     <main class="companions-grid" id="companionsContainer"></main>
   </div>
@@ -1287,7 +1284,7 @@
           });
       }
 
-      // --- D. BUILD COMPANIONS & MOUNTS FROM COMPANIONS TAB ---
+      // --- D. BUILD COMPANIONS & MOUNTS FROM COMPANIONS TAB (LEVELS 1-5) ---
       const parsedHorses = [];
       const parsedCompanions = [];
 
@@ -1297,6 +1294,7 @@
           const name = String(r[0]).trim();
           const assignable = String(r[1] || "").replace(/\n/g, ", ").trim();
           const bonus = String(r[2] || "").replace(/\n/g, ", ").trim();
+          const lvl5Reward = String(r[3] || "").replace(/\n/g, ", ").trim();
           const id = slugify(name);
           const img = `${name.replace(/ /g, "_")}.png`;
 
@@ -1316,6 +1314,7 @@
               name: name,
               origin: assignable ? `Assignable: ${assignable}` : "All Villagers",
               type: bonus || "Companion",
+              lvl5Reward: lvl5Reward,
               img: img
             });
           }
@@ -1963,10 +1962,12 @@
 
         card.innerHTML = `
           <div class="horse-header">
-            <img src="${horseImg}" referrerpolicy="no-referrer" alt="${horse.name}" class="horse-thumb" onerror="this.src='https://via.placeholder.com/50/1f223d/ffffff?text=🐴'"/>
-            <div class="horse-title">
-              <h3>${horse.name}</h3>
-              <span>${horse.universe} &bull; ${horse.trait}</span>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <img src="${horseImg}" referrerpolicy="no-referrer" alt="${horse.name}" class="horse-thumb" onerror="this.src='https://via.placeholder.com/50/1f223d/ffffff?text=🐴'"/>
+              <div class="horse-title">
+                <h3>${horse.name}</h3>
+                <span>${horse.universe} &bull; ${horse.trait}</span>
+              </div>
             </div>
           </div>
 
@@ -2010,40 +2011,96 @@
       });
     }
 
+    function getCompanionState(rawVal) {
+      if (typeof rawVal === "boolean") {
+        return { unlocked: rawVal, level: rawVal ? 1 : 0 };
+      }
+      if (rawVal && typeof rawVal === "object") {
+        const lvl = Math.max(0, Math.min(5, parseInt(rawVal.level, 10) || 0));
+        return { unlocked: Boolean(rawVal.unlocked || lvl > 0), level: lvl };
+      }
+      return { unlocked: false, level: 0 };
+    }
+
     function initializeCompanions() {
       const container = document.getElementById("companionsContainer");
       container.innerHTML = "";
       const state = getStoredData();
+      const hideMaxed = document.getElementById("hideMaxedCompanionsToggle")?.checked || false;
+      const query = document.getElementById("globalSearch").value.trim().toLowerCase();
 
       let unlockedCount = 0;
+      let maxedCount = 0;
       companionsCatalog.forEach(c => {
-        if (state.companions[c.id]) unlockedCount++;
+        const cState = getCompanionState(state.companions[c.id]);
+        if (cState.unlocked) unlockedCount++;
+        if (cState.level === 5) maxedCount++;
       });
-      document.getElementById("companionProgressHeader").innerText = `🦜 Companions Unlocked: ${unlockedCount} / ${companionsCatalog.length}`;
+      document.getElementById("companionProgressHeader").innerText =
+        `🦜 Companions Unlocked: ${unlockedCount} / ${companionsCatalog.length} (${maxedCount} at Level 5 ★)`;
 
       companionsCatalog.forEach(comp => {
-        const isUnlocked = state.companions[comp.id] || false;
+        const cState = getCompanionState(state.companions[comp.id]);
+        const isMaxed = cState.level === 5;
         const compImg = getWikiImg(comp.img);
+        const progressPct = Math.round((cState.level / 5) * 100);
+
+        const matchesMaxed = !(hideMaxed && isMaxed);
+        const matchesSearch = !query ||
+          comp.name.toLowerCase().includes(query) ||
+          comp.type.toLowerCase().includes(query) ||
+          comp.origin.toLowerCase().includes(query) ||
+          (comp.lvl5Reward && comp.lvl5Reward.toLowerCase().includes(query)) ||
+          `level ${cState.level}`.includes(query);
 
         const card = document.createElement("div");
-        card.className = "companion-card";
+        card.className = `companion-card ${isMaxed ? "maxed" : ""} ${!(matchesMaxed && matchesSearch) ? "hidden" : ""}`;
+        card.id = `companion-${comp.id}`;
         card.dataset.name = comp.name.toLowerCase();
+        card.dataset.level = cState.level;
 
         card.innerHTML = `
           <div class="companion-header">
-            <img src="${compImg}" referrerpolicy="no-referrer" alt="${comp.name}" class="companion-thumb" onerror="this.src='https://via.placeholder.com/50/1f223d/ffffff?text=🦜'"/>
-            <div class="companion-title">
-              <h3>${comp.name}</h3>
-              <span>${comp.type} &bull; ${comp.origin}</span>
+            <div style="display:flex; align-items:center; gap:12px;">
+              <img src="${compImg}" referrerpolicy="no-referrer" alt="${comp.name}" class="companion-thumb" onerror="this.src='https://via.placeholder.com/50/1f223d/ffffff?text=🦜'"/>
+              <div class="companion-title">
+                <h3>${comp.name}</h3>
+                <span>${comp.type} &bull; ${comp.origin}</span>
+              </div>
+            </div>
+            <div class="level-container">
+              <span>Lvl:</span>
+              <select class="level-select" onchange="handleCompanionLevelChange('${comp.id}', this.value)">
+                ${[0, 1, 2, 3, 4, 5].map(lvl => `<option value="${lvl}" ${cState.level === lvl ? "selected" : ""}>${lvl === 0 ? "Locked (0)" : (lvl === 5 ? "5 ★ Max" : `Lvl ${lvl}`)}</option>`).join("")}
+              </select>
             </div>
           </div>
 
-          <div style="display:flex; justify-content:space-between; align-items:center; background:var(--card-inner); padding:10px; border-radius:8px;">
-            <span style="font-size:0.85rem;">Companion Status:</span>
-            <label class="task-label" style="font-weight:bold; color:var(--accent-gold);">
-              <input type="checkbox" ${isUnlocked ? 'checked' : ''} onchange="handleCompanionCheck('${comp.id}', this.checked)">
-              ${isUnlocked ? '💖 Unlocked' : 'Locked'}
-            </label>
+          ${comp.lvl5Reward ? `
+            <div class="horse-badge-box">
+              <div><strong>🎁 Level 5 Reward:</strong> <span style="color:var(--accent-gold);">${comp.lvl5Reward}</span></div>
+            </div>
+          ` : ''}
+
+          <div class="critter-progress-container">
+            <div class="progress-header">
+              <span>${isMaxed ? '🌟 Level 5 Maxed!' : '🤝 Companion Friendship'}</span>
+              <span class="progress-text">${cState.unlocked ? `Level ${cState.level} / 5` : 'Locked'}</span>
+            </div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" style="width: ${progressPct}%; ${isMaxed ? 'background:var(--accent-gold);' : ''}"></div>
+            </div>
+            <div class="counter-controls">
+              <label class="task-label" style="font-weight:bold; color:${cState.unlocked ? 'var(--accent-green)' : 'var(--text-muted)'};">
+                <input type="checkbox" ${cState.unlocked ? 'checked' : ''} onchange="handleCompanionCheck('${comp.id}', this.checked)">
+                ${cState.unlocked ? '💖 Unlocked' : 'Unlock Companion'}
+              </label>
+              <div class="stepper-btn-group">
+                <button class="stepper-btn" onclick="adjustCompanionLevel('${comp.id}', -1)" title="Decrease Level">−</button>
+                <span class="feed-count-badge">Lvl ${cState.level} / 5</span>
+                <button class="stepper-btn" onclick="adjustCompanionLevel('${comp.id}', 1)" title="Increase Level">+</button>
+              </div>
+            </div>
           </div>
         `;
 
@@ -2331,7 +2388,34 @@
 
     window.handleCompanionCheck = function(compId, isUnlocked) {
       const state = getStoredData();
-      state.companions[compId] = isUnlocked;
+      const current = getCompanionState(state.companions[compId]);
+      state.companions[compId] = {
+        unlocked: isUnlocked,
+        level: isUnlocked ? (current.level > 0 ? current.level : 1) : 0
+      };
+      saveStoredData(state);
+      initializeCompanions();
+    };
+
+    window.handleCompanionLevelChange = function(compId, lvl) {
+      const num = Math.max(0, Math.min(5, parseInt(lvl, 10) || 0));
+      const state = getStoredData();
+      state.companions[compId] = {
+        unlocked: num > 0,
+        level: num
+      };
+      saveStoredData(state);
+      initializeCompanions();
+    };
+
+    window.adjustCompanionLevel = function(compId, delta) {
+      const state = getStoredData();
+      const current = getCompanionState(state.companions[compId]);
+      const nextLvl = Math.max(0, Math.min(5, current.level + delta));
+      state.companions[compId] = {
+        unlocked: nextLvl > 0,
+        level: nextLvl
+      };
       saveStoredData(state);
       initializeCompanions();
     };
@@ -2446,7 +2530,7 @@
         document.querySelectorAll(".stall-card").forEach(s => s.classList.remove("hidden"));
         document.querySelectorAll(".museum-room-card").forEach(m => m.classList.remove("hidden"));
         document.querySelectorAll(".horse-card").forEach(h => h.classList.remove("hidden"));
-        document.querySelectorAll(".companion-card").forEach(c => c.classList.remove("hidden"));
+        initializeCompanions();
         return;
       }
 
@@ -2517,10 +2601,7 @@
         h.classList.toggle("hidden", !match);
       });
 
-      document.querySelectorAll(".companion-card").forEach(c => {
-        const match = c.dataset.name.includes(query);
-        c.classList.toggle("hidden", !match);
-      });
+      initializeCompanions();
     });
 
     setInterval(() => {
