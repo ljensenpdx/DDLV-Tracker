@@ -200,7 +200,7 @@
       gap: 10px;
       transition: border-color 0.2s ease;
     }
-    .character-card.maxed, .companion-card.maxed {
+    .character-card.maxed, .companion-card.maxed, .horse-card.maxed {
       border-color: rgba(255, 209, 102, 0.45);
       background: linear-gradient(180deg, rgba(255, 209, 102, 0.05) 0%, var(--card-bg) 100%);
     }
@@ -297,6 +297,7 @@
       background: var(--card-inner);
       padding: 7px 10px;
       border-radius: 8px;
+      flex-wrap: wrap;
     }
     .task-label {
       display: flex;
@@ -481,7 +482,7 @@
     }
     .stepper-btn:hover { background: var(--primary); border-color: var(--primary-light); }
     .stepper-btn:active { transform: scale(0.92); }
-    .feed-count-badge { font-size: 0.85rem; font-weight: bold; min-width: 55px; text-align: center; color: #fff; }
+    .feed-count-badge { font-size: 0.85rem; font-weight: bold; min-width: 65px; text-align: center; color: #fff; }
 
     /* Horses & Mounts Styles */
     .horse-header, .companion-header {
@@ -677,7 +678,7 @@
   </header>
 
   <div id="sheetLoadingBanner" class="loading-banner">
-    ⏳ Syncing live game catalog from Google Sheets (Meals, Gems, Flowers, Ingredients, Fishing, Crafting, Refined, Characters, Critters, Companions)...
+    ⏳ Syncing live game catalog from Google Sheets (Meals, Gems, Flowers, Ingredients, Fishing, Crafting, Refined, Characters, Critters, Companions, Mounts)...
   </div>
 
   <div class="top-controls">
@@ -740,11 +741,15 @@
     <main class="critters-grid" id="crittersContainer"></main>
   </div>
 
-  <!-- 3. HORSES & MOUNTS TAB -->
+  <!-- 3. HORSES & MOUNTS TAB (LEVELS 1–10) -->
   <div id="horsesTab" class="tab-content">
     <div class="sub-bar">
-      <span>🐴 Wishblossom Ranch & Mounts Tracker (Loaded from Companions Sheet)</span>
-      <span style="color:var(--accent-gold);">Track Bonding Levels, Daily Grooming, & Treats</span>
+      <span id="mountsProgressHeader">🐴 Mounts Loaded: Loading...</span>
+      <span style="color:var(--accent-gold);">Levels 1–10 Friendship (All 5 Village Abilities Unlocked by Lvl 9)</span>
+      <label class="toggle-label">
+        <input type="checkbox" id="hideMaxedMountsToggle" onchange="initializeHorses()">
+        Hide Level 10 (Maxed)
+      </label>
     </div>
     <main class="horses-grid" id="horsesContainer"></main>
   </div>
@@ -923,10 +928,6 @@
       "Vanellope": { id: "vanellope", universe: "Wreck-It Ralph", img: "Vanellope.png" }
     };
 
-    const KNOWN_MOUNTS = new Set([
-      "Maximus", "Pegasus", "Khan", "Philippe", "Angus", "Samson", "Major", "Bullseye", "Sitron", "Sven"
-    ]);
-
     const CRITTER_APPROACH_BY_FAMILY = {
       "Squirrel": { liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it." },
       "Rabbit": { liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place." },
@@ -1063,7 +1064,8 @@
         characters,
         foraging,
         critters,
-        companions
+        companions,
+        mounts
       ] = await Promise.all([
         fetchSheetTab("Meals"),
         fetchSheetTab("Gems"),
@@ -1075,7 +1077,8 @@
         fetchSheetTab("Characters"),
         fetchSheetTab("Foraging"),
         fetchSheetTab("Critters"),
-        fetchSheetTab("Companions")
+        fetchSheetTab("Companions"),
+        fetchSheetTab("Mounts")
       ]);
 
       // --- A. BUILD MASTER ITEM DATABASE ---
@@ -1284,44 +1287,42 @@
           });
       }
 
-      // --- D. BUILD COMPANIONS & MOUNTS FROM COMPANIONS TAB (LEVELS 1-5) ---
-      const parsedHorses = [];
-      const parsedCompanions = [];
-
-      companions.slice(1)
+      // --- D1. BUILD HORSES & MOUNTS FROM MOUNTS TAB (LEVELS 1-10) ---
+      horsesCatalog = mounts.slice(1)
         .filter(r => r[0] && !String(r[0]).trim().startsWith("Last Updated"))
-        .forEach(r => {
+        .map(r => {
+          const name = String(r[0]).trim();
+          const origin = String(r[1] || "Wishblossom Ranch").trim();
+          const trait = String(r[2] || "5 Village Abilities").trim();
+          const source = String(r[3] || "Wishblossom Ranch Expansion").trim();
+          return {
+            id: slugify(name),
+            name: name,
+            universe: origin,
+            img: `${name.replace(/ /g, "_")}.png`,
+            bondMax: 10,
+            trait: trait,
+            method: source
+          };
+        });
+
+      // --- D2. BUILD ALL COMPANIONS FROM COMPANIONS TAB (LEVELS 1-5) ---
+      companionsCatalog = companions.slice(1)
+        .filter(r => r[0] && !String(r[0]).trim().startsWith("Last Updated"))
+        .map(r => {
           const name = String(r[0]).trim();
           const assignable = String(r[1] || "").replace(/\n/g, ", ").trim();
           const bonus = String(r[2] || "").replace(/\n/g, ", ").trim();
           const lvl5Reward = String(r[3] || "").replace(/\n/g, ", ").trim();
-          const id = slugify(name);
-          const img = `${name.replace(/ /g, "_")}.png`;
-
-          if (KNOWN_MOUNTS.has(name)) {
-            parsedHorses.push({
-              id: id,
-              name: name,
-              universe: assignable || "Mount",
-              img: img,
-              bondMax: 10,
-              trait: bonus || "Mount Companion",
-              method: assignable ? `Assignable to: ${assignable}` : "Daily grooming & treats."
-            });
-          } else {
-            parsedCompanions.push({
-              id: id,
-              name: name,
-              origin: assignable ? `Assignable: ${assignable}` : "All Villagers",
-              type: bonus || "Companion",
-              lvl5Reward: lvl5Reward,
-              img: img
-            });
-          }
+          return {
+            id: slugify(name),
+            name: name,
+            origin: assignable ? `Assignable: ${assignable}` : "All Villagers",
+            type: bonus || "Companion",
+            lvl5Reward: lvl5Reward,
+            img: `${name.replace(/ /g, "_")}.png`
+          };
         });
-
-      horsesCatalog = parsedHorses;
-      companionsCatalog = parsedCompanions;
 
       // Populate Autocomplete Datalist & Universe Filter Dropdown
       const datalist = document.getElementById("itemsDatalist");
@@ -1941,24 +1942,59 @@
       });
     }
 
+    function getHorseBondLevel(hState) {
+      if (!hState || typeof hState !== "object") return 0;
+      const raw = hState.bondLvl !== undefined ? hState.bondLvl : hState.level;
+      return Math.max(0, Math.min(10, parseInt(raw, 10) || 0));
+    }
+
     function initializeHorses() {
       const container = document.getElementById("horsesContainer");
       container.innerHTML = "";
       const state = getStoredData();
+      const hideMaxed = document.getElementById("hideMaxedMountsToggle")?.checked || false;
+      const query = document.getElementById("globalSearch").value.trim().toLowerCase();
+
+      let unlockedCount = 0;
+      let maxedCount = 0;
+      horsesCatalog.forEach(h => {
+        const lvl = getHorseBondLevel(state.horses[h.id]);
+        if (lvl > 0) unlockedCount++;
+        if (lvl === 10) maxedCount++;
+      });
+
+      const headerEl = document.getElementById("mountsProgressHeader");
+      if (headerEl) {
+        headerEl.innerText = `🐴 Mounts: ${unlockedCount} / ${horsesCatalog.length} Active (${maxedCount} at Level 10 ★)`;
+      }
 
       if (horsesCatalog.length === 0) {
-        container.innerHTML = `<div style="color:var(--text-muted); padding:16px;">No mounts loaded yet from the Companions sheet.</div>`;
+        container.innerHTML = `<div style="color:var(--text-muted); padding:16px;">No mounts loaded yet. Run <code>scrapeMounts()</code> in Google Apps Script, then click <strong>Reload Sheets</strong>.</div>`;
         return;
       }
 
       horsesCatalog.forEach(horse => {
         const hState = state.horses[horse.id] || { bondLvl: 0, groomed: false, fedTreat: false, saddleEquipped: false };
+        const bondLvl = getHorseBondLevel(hState);
+        const isMaxed = bondLvl === 10;
+        const allAbilitiesUnlocked = bondLvl >= 9;
         const horseImg = getWikiImg(horse.img);
+        const bondPct = Math.round((bondLvl / 10) * 100);
+
+        const matchesMaxed = !(hideMaxed && isMaxed);
+        const matchesSearch = !query ||
+          horse.name.toLowerCase().includes(query) ||
+          horse.universe.toLowerCase().includes(query) ||
+          horse.trait.toLowerCase().includes(query) ||
+          horse.method.toLowerCase().includes(query) ||
+          `level ${bondLvl}`.includes(query);
 
         const card = document.createElement("div");
-        card.className = "horse-card";
+        card.className = `horse-card ${isMaxed ? "maxed" : ""} ${!(matchesMaxed && matchesSearch) ? "hidden" : ""}`;
+        card.id = `horse-${horse.id}`;
         card.dataset.name = horse.name.toLowerCase();
         card.dataset.universe = horse.universe.toLowerCase();
+        card.dataset.level = bondLvl;
 
         card.innerHTML = `
           <div class="horse-header">
@@ -1966,8 +2002,14 @@
               <img src="${horseImg}" referrerpolicy="no-referrer" alt="${horse.name}" class="horse-thumb" onerror="this.src='https://via.placeholder.com/50/1f223d/ffffff?text=🐴'"/>
               <div class="horse-title">
                 <h3>${horse.name}</h3>
-                <span>${horse.universe} &bull; ${horse.trait}</span>
+                <span>${horse.universe}</span>
               </div>
+            </div>
+            <div class="level-container">
+              <span>Lvl:</span>
+              <select class="level-select" onchange="handleHorseLevelChange('${horse.id}', this.value)">
+                ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(lvl => `<option value="${lvl}" ${bondLvl === lvl ? "selected" : ""}>${lvl === 0 ? "Locked (0)" : (lvl === 10 ? "10 ★ Max" : `Lvl ${lvl}`)}</option>`).join("")}
+              </select>
             </div>
           </div>
 
@@ -1987,21 +2029,24 @@
           </div>
 
           <div class="horse-badge-box">
-            <div><strong>✨ Hangout Bonus:</strong> <span style="color:var(--accent-green);">${horse.trait}</span></div>
-            <div><strong>🏇 Assignment:</strong> ${horse.method}</div>
+            <div><strong>✨ Abilities:</strong> <span style="color:var(--accent-green);">${horse.trait}</span></div>
+            <div><strong>📍 Unlock / Source:</strong> ${horse.method}</div>
           </div>
 
           <div class="critter-progress-container">
             <div class="progress-header">
-              <span>Bonding Level:</span>
-              <span class="progress-text">Lvl ${hState.bondLvl || 0} / ${horse.bondMax}</span>
+              <span>${isMaxed ? '🌟 Level 10 Maxed!' : (allAbilitiesUnlocked ? '⚡ All 5 Village Abilities Unlocked!' : '🤝 Friendship Level (1–10)')}</span>
+              <span class="progress-text">${bondLvl === 0 ? 'Locked' : `Level ${bondLvl} / 10`}</span>
+            </div>
+            <div class="progress-bar-bg">
+              <div class="progress-bar-fill" style="width: ${bondPct}%; ${isMaxed ? 'background:var(--accent-gold);' : ''}"></div>
             </div>
             <div class="counter-controls">
-              <span style="font-size:0.75rem; color:var(--text-muted);">Adjust Bond Level</span>
+              <span style="font-size:0.75rem; color:var(--text-muted);">${bondLvl >= 9 ? 'All 5 Village Abilities Active' : 'Unlocks all 5 abilities by Level 9'}</span>
               <div class="stepper-btn-group">
-                <button class="stepper-btn" onclick="adjustHorseBond('${horse.id}', -1)">−</button>
-                <span class="feed-count-badge">Lvl ${hState.bondLvl || 0}</span>
-                <button class="stepper-btn" onclick="adjustHorseBond('${horse.id}', 1)">+</button>
+                <button class="stepper-btn" onclick="adjustHorseBond('${horse.id}', -1)" title="Decrease Level">−</button>
+                <span class="feed-count-badge">Lvl ${bondLvl} / 10</span>
+                <button class="stepper-btn" onclick="adjustHorseBond('${horse.id}', 1)" title="Increase Level">+</button>
               </div>
             </div>
           </div>
@@ -2375,10 +2420,19 @@
       saveStoredData(state);
     };
 
+    window.handleHorseLevelChange = function(horseId, lvl) {
+      const num = Math.max(0, Math.min(10, parseInt(lvl, 10) || 0));
+      const state = getStoredData();
+      if (!state.horses[horseId]) state.horses[horseId] = { bondLvl: 0, groomed: false, fedTreat: false, saddleEquipped: false };
+      state.horses[horseId].bondLvl = num;
+      saveStoredData(state);
+      initializeHorses();
+    };
+
     window.adjustHorseBond = function(horseId, delta) {
       const state = getStoredData();
       if (!state.horses[horseId]) state.horses[horseId] = { bondLvl: 0, groomed: false, fedTreat: false, saddleEquipped: false };
-      let lvl = (state.horses[horseId].bondLvl || 0) + delta;
+      let lvl = getHorseBondLevel(state.horses[horseId]) + delta;
       if (lvl < 0) lvl = 0;
       if (lvl > 10) lvl = 10;
       state.horses[horseId].bondLvl = lvl;
@@ -2529,7 +2583,7 @@
         crittersList.forEach(cr => document.getElementById(`critter-${cr.id}`)?.classList.remove("hidden"));
         document.querySelectorAll(".stall-card").forEach(s => s.classList.remove("hidden"));
         document.querySelectorAll(".museum-room-card").forEach(m => m.classList.remove("hidden"));
-        document.querySelectorAll(".horse-card").forEach(h => h.classList.remove("hidden"));
+        initializeHorses();
         initializeCompanions();
         return;
       }
@@ -2550,7 +2604,7 @@
 
       horsesCatalog.forEach(h => {
         if (h.name.toLowerCase().includes(query) || h.universe.toLowerCase().includes(query) || h.trait.toLowerCase().includes(query)) {
-          matchedResults.push({ title: h.name, tag: `Mount (${h.universe})`, details: `Bonus: ${h.trait}`, img: getWikiImg(h.img) });
+          matchedResults.push({ title: h.name, tag: `Mount (${h.universe})`, details: `Abilities: ${h.trait}`, img: getWikiImg(h.img) });
         }
       });
 
@@ -2596,11 +2650,7 @@
         m.classList.toggle("hidden", !match);
       });
 
-      document.querySelectorAll(".horse-card").forEach(h => {
-        const match = h.dataset.name.includes(query) || h.dataset.universe.includes(query);
-        h.classList.toggle("hidden", !match);
-      });
-
+      initializeHorses();
       initializeCompanions();
     });
 
