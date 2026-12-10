@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Disney Dreamlight Valley - Master Tracker & Compendium</title>
   
+  <!-- PapaParse for Live Read-Only Google Sheets Parsing -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
   <!-- Firebase App, Auth, Firestore & Analytics SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -126,6 +129,7 @@
     }
     .btn:active { transform: scale(0.98); }
     .btn-auth { background: var(--card-inner); color: var(--accent-gold); border: 1px solid var(--accent-gold) !important; }
+    .btn-refresh { background: var(--card-inner); color: var(--accent-blue); border: 1px solid var(--accent-blue) !important; }
     .btn-reset { background: #e63946; color: white; }
 
     .search-results-panel {
@@ -263,6 +267,7 @@
     .loc-sleep { background: rgba(239, 71, 111, 0.12); border-color: var(--accent-red); color: #ffcad4; }
     .loc-awake { background: rgba(6, 214, 160, 0.12); border-color: var(--accent-green); color: #d8f3dc; }
     .loc-store { background: rgba(76, 201, 240, 0.12); border-color: var(--accent-blue); color: #caf0f8; }
+    .loc-exhibit { background: rgba(199, 125, 255, 0.14); border-color: var(--primary-light); color: #f3d9ff; }
 
     .loc-title { font-weight: bold; font-size: 0.85rem; display: flex; align-items: center; gap: 5px; }
     .loc-sub { font-size: 0.74rem; color: var(--text-muted); }
@@ -603,6 +608,20 @@
     .museum-item-checkbox input { accent-color: var(--accent-green); width: 15px; height: 15px; cursor: pointer; }
     .museum-item-checkbox.donated { text-decoration: line-through; opacity: 0.6; }
 
+    /* Loading Banner */
+    .loading-banner {
+      background: rgba(76, 201, 240, 0.12);
+      border: 1px solid var(--accent-blue);
+      color: #caf0f8;
+      padding: 12px 18px;
+      border-radius: 10px;
+      text-align: center;
+      font-weight: bold;
+      font-size: 0.9rem;
+      margin: 0 auto 16px auto;
+      max-width: 1400px;
+    }
+
     /* Online Auth Modal */
     .modal-overlay {
       position: fixed;
@@ -661,8 +680,12 @@
 
   <header>
     <h1>✨ Disney Dreamlight Valley Master Compendium ✨</h1>
-    <p>Complete tracker with Restaurant Orders, Horses & Mounts, Companions, Goofy's Stalls, Olaf's Museum, & Cloud Sync.</p>
+    <p>Live Google Sheets Data Engine + Firebase Cloud Sync</p>
   </header>
+
+  <div id="sheetLoadingBanner" class="loading-banner">
+    ⏳ Syncing live game catalog from Google Sheets (Meals, Gems, Flowers, Ingredients, Fishing, Crafting, Refined, Characters, Critters, Companions)...
+  </div>
 
   <div class="top-controls">
     <div class="nav-tabs">
@@ -688,6 +711,7 @@
           <option value="az">Sort: Villager Names (A–Z)</option>
           <option value="level">Sort: Level (High–Low)</option>
         </select>
+        <button class="btn btn-refresh" onclick="reloadSheetCatalog()" title="Pull latest updates from Google Sheets">📥 Reload Sheets</button>
         <button class="btn btn-auth" onclick="openAuthModal()">☁️ <span id="onlineAccountBtnText">Online Sign In</span></button>
         <button class="btn btn-reset" onclick="resetDailyTasks()">🔄 Reset Daily Checks</button>
       </div>
@@ -726,7 +750,7 @@
   <!-- 3. HORSES & MOUNTS TAB -->
   <div id="horsesTab" class="tab-content">
     <div class="sub-bar">
-      <span>🐴 Wishblossom Ranch & Mounts Tracker</span>
+      <span>🐴 Wishblossom Ranch & Mounts Tracker (Loaded from Companions Sheet)</span>
       <span style="color:var(--accent-gold);">Track Bonding Levels, Daily Grooming, & Treats</span>
     </div>
     <main class="horses-grid" id="horsesContainer"></main>
@@ -736,7 +760,7 @@
   <div id="companionsTab" class="tab-content">
     <div class="sub-bar">
       <span id="companionProgressHeader">🦜 Companions Unlocked: Loading...</span>
-      <span style="color:var(--accent-gold);">Critters, Star Path, & Premium Pets</span>
+      <span style="color:var(--accent-gold);">Notable & Adventure Companions (Loaded from Companions Sheet)</span>
     </div>
     <main class="companions-grid" id="companionsContainer"></main>
   </div>
@@ -744,7 +768,7 @@
   <!-- 5. GOOFY'S STALLS TAB -->
   <div id="stallsTab" class="tab-content">
     <div class="sub-bar">
-      <span>🏪 All Goofy's Stalls Across Valley & Eternity Isle</span>
+      <span>🏪 All Goofy's Stalls (Built Automatically from Ingredients Sheet)</span>
       <span style="color:var(--accent-gold);">Includes Seed Grow Times, Water Counts, & Crop Prices</span>
     </div>
     <main class="stalls-grid" id="stallsContainer"></main>
@@ -804,1152 +828,529 @@
   <datalist id="itemsDatalist"></datalist>
 
   <script>
+    const GOOGLE_SHEET_ID = "1-3VpD09CyibYIQ08ekCijHTw5RLy2R1QtdmQ4dTiGB0";
+
     function getWikiImg(fileName) {
-      const clean = fileName.replace(/ /g, '_').replace(/'/g, '%27');
+      const clean = String(fileName || "").replace(/ /g, '_').replace(/'/g, '%27');
       return `https://dreamlightvalleywiki.com/Special:FilePath/${clean}`;
     }
 
-// =========================================================================
-    // 1. MASTER ITEM DATABASE (COOKING, CRAFTING, FORAGING, MINING, FISHING)
-    // Sourced from Dreamlight Valley Wiki (Fully Verified)
     // =========================================================================
-    const itemDatabase = {
-      // =======================================================================
-      // --- ALL COOKING RECIPES (APPETIZERS, ENTRÉES, DESSERTS) ---
-      // =======================================================================
-      // Appetizers
-      "Alpine Fishcakes": { type: "Meal: Appetizer (2★)", info: "Cooking: Red Alpine Bass + Dill" },
-      "Ambrosia Smoothie": { type: "Meal: Appetizer (2★)", info: "Cooking: Ambrosia + Plain Yogurt" },
-      "Arendellian Pickled Herring": { type: "Meal: Appetizer (5★)", info: "Cooking: Herring + Lemon + Onion + Garlic + Any Herb" },
-      "Arepas Con Queso": { type: "Meal: Appetizer (3★)", info: "Cooking: Corn + Cheese + Agave" },
-      "Baked Feta & Olives": { type: "Meal: Appetizer (2★)", info: "Cooking: Flyleaf Feta + Olives" },
-      "Bell Pepper Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Bell Pepper + Egg + Cheese" },
-      "Buñuelos": { type: "Meal: Appetizer (4★)", info: "Cooking: Wheat + Cheese + Milk + Egg" },
-      "Cheese Platter": { type: "Meal: Appetizer (1★)", info: "Cooking: Cheese" },
-      "Chili Pepper Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Chili Pepper + Egg + Cheese" },
-      "Coffee": { type: "Meal: Appetizer (1★)", info: "Cooking: Coffee Bean" },
-      "Crackers": { type: "Meal: Appetizer (1★)", info: "Cooking: Any Grain (Wheat)" },
-      "Creamy Garlic Scallops": { type: "Meal: Appetizer (4★)", info: "Cooking: Scallop + Lemon + Butter + Garlic" },
-      "Creamy Soup": { type: "Meal: Appetizer (4★)", info: "Cooking: Any Vegetable + Milk + Potato + Any Spice/Herb" },
-      "Crudités": { type: "Meal: Appetizer (1★)", info: "Cooking: Any 1 Vegetable (e.g., Carrot, Zucchini, Bell Pepper — No Lettuce)" },
-      "Dream Fizz": { type: "Meal: Appetizer (4★)", info: "Cooking: Dreamlight Fruit + Sugarcane + Wheat + Slush Ice" },
-      "Eggplant Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Eggplant + Egg + Cheese" },
-      "Falafel": { type: "Meal: Appetizer (3★)", info: "Cooking: Beans + Cumin + Garlic" },
-      "French Fries": { type: "Meal: Appetizer (2★)", info: "Cooking: Potato + Canola" },
-      "Gazpacho": { type: "Meal: Appetizer (4★)", info: "Cooking: Cucumber + Tomato + Onion + Any Spice" },
-      "Green Salad": { type: "Meal: Appetizer (2★)", info: "Cooking: Any Vegetable + Lettuce" },
-      "Grilled Fish": { type: "Meal: Appetizer (1★)", info: "Cooking: Any 1 Fish" },
-      "Grilled Fish Entree": { type: "Meal: Appetizer (2★)", info: "Cooking: Any Fish + Any Vegetable" },
-      "Grilled Vegetables": { type: "Meal: Appetizer (1★)", info: "Cooking: Any 1 Vegetable" },
-      "Grilled Veggie Platter": { type: "Meal: Appetizer (3★)", info: "Cooking: Any 3 Vegetables" },
-      "Hard-Boiled Eggs": { type: "Meal: Appetizer (1★)", info: "Cooking: Egg" },
-      "Hors d'Oeuvres": { type: "Meal: Appetizer (1★)", info: "Cooking: Any 1 Spice or Herb" },
-      "Hummus": { type: "Meal: Appetizer (2★)", info: "Cooking: Beans + Cumin" },
-      "Large Seafood Platter": { type: "Meal: Appetizer (5★)", info: "Cooking: Any 4 Seafood + Lemon" },
-      "Latke": { type: "Meal: Appetizer (4★)", info: "Cooking: Potato + Canola + Onion + Egg" },
-      "Latkes": { type: "Meal: Appetizer (4★)", info: "Cooking: Potato + Canola + Onion + Egg" },
-      "Latte": { type: "Meal: Appetizer (2★)", info: "Cooking: Coffee Bean + Milk" },
-      "Marinated Herring": { type: "Meal: Appetizer (2★)", info: "Cooking: Herring + Onion" },
-      "Mocha": { type: "Meal: Appetizer (3★)", info: "Cooking: Coffee Bean + Milk + Cocoa Bean" },
-      "Mushroom Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Mushroom + Egg + Cheese" },
-      "Okra Soup": { type: "Meal: Appetizer (1★)", info: "Cooking: Okra" },
-      "Onion Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Onion + Egg + Cheese" },
-      "Oyster Platter": { type: "Meal: Appetizer (2★)", info: "Cooking: Oyster + Lemon" },
-      "Pickled Herring": { type: "Meal: Appetizer (4★)", info: "Cooking: Herring + Lemon + Onion + Any Herb" },
-      "Potato Leek Soup": { type: "Meal: Appetizer (5★)", info: "Cooking: Leek + Potato + Milk + Cheese + Garlic" },
-      "Potato Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Potato + Egg + Cheese" },
-      "Pottage": { type: "Meal: Appetizer (3★)", info: "Cooking: Potato + Any Vegetable + Any Herb" },
-      "Poutine": { type: "Meal: Appetizer (4★)", info: "Cooking: Potato + Canola + Cheese + Meat" },
-      "Pumpkin Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Pumpkin + Egg + Cheese" },
-      "Pumpkin Soup": { type: "Meal: Appetizer (4★)", info: "Cooking: Pumpkin + Ginger + Milk + Any Vegetable" },
-      "Purée": { type: "Meal: Appetizer (1★)", info: "Cooking: Potato" },
-      "Roasted Asparagus": { type: "Meal: Appetizer (2★)", info: "Cooking: Asparagus + Canola" },
-      "Salad": { type: "Meal: Appetizer (1★)", info: "Cooking: Lettuce" },
-      "Sautéed Mushrooms": { type: "Meal: Appetizer (2★)", info: "Cooking: Mushroom + Butter" },
-      "Seafood Appetizer": { type: "Meal: Appetizer (1★)", info: "Cooking: Any 1 Seafood" },
-      "Seafood Platter": { type: "Meal: Appetizer (2★)", info: "Cooking: Any 2 Seafood" },
-      "Seafood Soup": { type: "Meal: Appetizer (3★)", info: "Cooking: Any Seafood + Any 2 Vegetables" },
-      "Soufflé": { type: "Meal: Appetizer (4★)", info: "Cooking: Cheese + Milk + Egg + Butter" },
-      "Spring Egg Bowl": { type: "Meal: Appetizer (5★)", info: "Cooking: Egg + Milk + Cocoa Bean + Sugarcane + Wheat" },
-      "Spring Mimosa Eggs": { type: "Meal: Appetizer (4★)", info: "Cooking: Egg + Basil + Canola + Lemon" },
-      "Takoyaki": { type: "Meal: Appetizer (3★)", info: "Cooking: Octopus + Seaweed + Egg" },
-      "Tomato Soup": { type: "Meal: Appetizer (1★)", info: "Cooking: Tomato" },
-      "Vegetable Soup": { type: "Meal: Appetizer (2★)", info: "Cooking: Any 2 Vegetables" },
-      "Zucchini Puffs": { type: "Meal: Appetizer (3★)", info: "Cooking: Zucchini + Egg + Cheese" },
-
-      // Entrées
-      "Apple Cider Glazed Salmon": { type: "Meal: Entrée (3★)", info: "Cooking: Salmon + Apple + Sugarcane" },
-      "Baked Carp": { type: "Meal: Entrée (2★)", info: "Cooking: Carp + Butter" },
-      "Baozi": { type: "Meal: Entrée (4★)", info: "Cooking: Wheat + Soya + Pork + Any Spice" },
-      "Basil Omelet": { type: "Meal: Entrée (4★)", info: "Cooking: Basil + Egg + Cheese + Milk" },
-      "Biryani": { type: "Meal: Entrée (5★)", info: "Cooking: Poultry + Rice + Cumin + Mint + Cinnamon" },
-      "Bouillabaisse": { type: "Meal: Entrée (5★)", info: "Cooking: Any 2 Seafood + Shrimp + Tomato + Any Vegetable" },
-      "Braised Bamboo Shoots": { type: "Meal: Entrée (2★)", info: "Cooking: Bamboo + Canola" },
-      "Braised Pork": { type: "Meal: Entrée (4★)", info: "Cooking: Pork + Onion + Garlic + Any Spice" },
-      "Bulgogi": { type: "Meal: Entrée (4★)", info: "Cooking: Meat + Soya + Garlic + Any Spice" },
-      "Burger": { type: "Meal: Entrée (4★)", info: "Cooking: Meat + Wheat + Lettuce + Tomato" },
-      "Butter Chicken": { type: "Meal: Entrée (5★)", info: "Cooking: Poultry + Butter + Tomato + Lemon + Cumin" },
-      "Carp Salad": { type: "Meal: Entrée (3★)", info: "Cooking: Carp + Lettuce + Lemon" },
-      "Cheesy Crispy Baked Cod": { type: "Meal: Entrée (3★)", info: "Cooking: Cod + Cheese + Wheat" },
-      "Chili Con Carne": { type: "Meal: Entrée (5★)", info: "Cooking: Meat + Chili Pepper + Beans + Tomato + Onion" },
-      "Chowder": { type: "Meal: Entrée (4★)", info: "Cooking: Any Seafood + Milk + Potato + Any Vegetable" },
-      "Crispy Baked Cod": { type: "Meal: Entrée (2★)", info: "Cooking: Cod + Wheat" },
-      "Dumplings": { type: "Meal: Entrée (4★)", info: "Cooking: Meat + Wheat + Soya + Any Vegetable" },
-      "Fish 'n' Chips": { type: "Meal: Entrée (4★)", info: "Cooking: Any Fish + Wheat + Canola + Potato" },
-      "Fish Creole": { type: "Meal: Entrée (5★)", info: "Cooking: Any Fish + Any Vegetable + Tomato + Garlic + Rice" },
-      "Fish Pasta": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Wheat + Garlic" },
-      "Fish Pie": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Wheat + Butter" },
-      "Fish Risotto": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Rice + Butter" },
-      "Fish Salad": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Lettuce + Lemon" },
-      "Fish Sandwiches": { type: "Meal: Entrée (2★)", info: "Cooking: Any Fish + Wheat" },
-      "Fish Soup": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Any Vegetable + Milk" },
-      "Fish Steak": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Tomato + Basil" },
-      "Fish Tacos": { type: "Meal: Entrée (4★)", info: "Cooking: Any Fish + Corn + Chili Pepper + Cheese" },
-      "Fugu Sushi": { type: "Meal: Entrée (3★)", info: "Cooking: Fugu + Rice + Seaweed" },
-      "Ghostly Fish Steak": { type: "Meal: Entrée (5★)", info: "Cooking: Here and There Fish + Lemon + Asparagus + Bell Pepper + Oregano" },
-      "Greek Pizza": { type: "Meal: Entrée (5★)", info: "Cooking: Wheat + Cheese + Tomato + Onion + Any Spice" },
-      "Gumbo": { type: "Meal: Entrée (5★)", info: "Cooking: Okra + Shrimp + Tomato + Chili Pepper + Onion" },
-      "Hearty Salad": { type: "Meal: Entrée (3★)", info: "Cooking: 2x Lettuce + Any Vegetable" },
-      "Kappa Maki": { type: "Meal: Entrée (3★)", info: "Cooking: Cucumber + Seaweed + Rice" },
-      "Kronk's Spinach Puffs": { type: "Meal: Entrée (3★)", info: "Cooking: Spinach + Cheese + Canola" },
-      "Lancetfish Paella": { type: "Meal: Entrée (5★)", info: "Cooking: Lancetfish + Shrimp + Any Seafood + Tomato + Rice" },
-      "Leek Soup": { type: "Meal: Entrée (1★)", info: "Cooking: Leek" },
-      "Lemon Garlic Swordfish": { type: "Meal: Entrée (3★)", info: "Cooking: Swordfish + Lemon + Garlic" },
-      "Lioness Feast": { type: "Meal: Entrée (4★)", info: "Cooking: Mushroom + Tomato + Oregano + Here and There Fish" },
-      "Lobster Roll": { type: "Meal: Entrée (5★)", info: "Cooking: Lobster + Butter + Wheat + Lemon + Garlic" },
-      "Maguro Sushi": { type: "Meal: Entrée (4★)", info: "Cooking: Tuna + Rice + Seaweed + Ginger" },
-      "Maki": { type: "Meal: Entrée (3★)", info: "Cooking: Any Fish + Seaweed + Rice" },
-      "Margherita Pizza": { type: "Meal: Entrée (4★)", info: "Cooking: Wheat + Tomato + Cheese + Any Spice" },
-      "Marvelous Jam": { type: "Meal: Entrée (2★)", info: "Cooking: Dreamlight Fruit + Wheat" },
-      "Meat Pie": { type: "Meal: Entrée (3★)", info: "Cooking: Meat + Wheat + Butter" },
-      "Mediterranean Salad": { type: "Meal: Entrée (5★)", info: "Cooking: Cucumber + Tomato + Onion + Lettuce + Any Spice" },
-      "Minestrone": { type: "Meal: Entrée (5★)", info: "Cooking: Tomato + Onion + Potato + Basil + Any Vegetable" },
-      "Mushroom Pizza": { type: "Meal: Entrée (4★)", info: "Cooking: Mushroom + Wheat + Tomato + Cheese" },
-      "Mushu's Congee": { type: "Meal: Entrée (5★)", info: "Cooking: Rice + Egg + Ginger + Garlic + Mushroom" },
-      "Mussels and Cheese": { type: "Meal: Entrée (2★)", info: "Cooking: Clam/Mussel + Cheese" },
-      "Nigiri": { type: "Meal: Entrée (2★)", info: "Cooking: Any Fish + Rice" },
-      "Omelet": { type: "Meal: Entrée (3★)", info: "Cooking: Egg + Cheese + Milk" },
-      "Pan-Fried Angelfish": { type: "Meal: Entrée (4★)", info: "Cooking: Angelfish + Tomato + Zucchini + Potato" },
-      "Pan-Seared Bass & Vegetables": { type: "Meal: Entrée (3★)", info: "Cooking: Bass + Any 2 Vegetables" },
-      "Pan-Seared Tilapia & Vegetables": { type: "Meal: Entrée (3★)", info: "Cooking: Tilapia + Any 2 Vegetables" },
-      "Pasta": { type: "Meal: Entrée (2★)", info: "Cooking: Wheat + Tomato" },
-      "Peanut Butter Sandwich": { type: "Meal: Entrée (2★)", info: "Cooking: Peanut + Wheat" },
-      "Pizza": { type: "Meal: Entrée (3★)", info: "Cooking: Tomato + Cheese + Wheat" },
-      "Poached Basil Butter Sturgeon": { type: "Meal: Entrée (4★)", info: "Cooking: White Sturgeon + Basil + Lemon + Butter" },
-      "Porridge": { type: "Meal: Entrée (2★)", info: "Cooking: Milk + Wheat" },
-      "Porridge with Fruits": { type: "Meal: Entrée (3★)", info: "Cooking: Milk + Wheat + Any Fruit" },
-      "Ranch Salad": { type: "Meal: Entrée (5★)", info: "Cooking: Lettuce + Bell Pepper + Corn + Tomato + Onion" },
-      "Ratatouille": { type: "Meal: Entrée (5★)", info: "Cooking: Tomato + Eggplant + Zucchini + Onion + Any Herb" },
-      "Sake Maki": { type: "Meal: Entrée (3★)", info: "Cooking: Salmon + Seaweed + Rice" },
-      "Sake Sushi": { type: "Meal: Entrée (2★)", info: "Cooking: Salmon + Rice" },
-      "Savory Fish": { type: "Meal: Entrée (2★)", info: "Cooking: Any Fish + Lemon" },
-      "Scrambled Egg": { type: "Meal: Entrée (2★)", info: "Cooking: Egg + Cheese" },
-      "Seafood Pasta": { type: "Meal: Entrée (3★)", info: "Cooking: Any Seafood + Wheat + Garlic" },
-      "Seafood Pie": { type: "Meal: Entrée (3★)", info: "Cooking: Any Seafood + Wheat + Butter" },
-      "Seafood Salad": { type: "Meal: Entrée (2★)", info: "Cooking: Any Seafood + Lettuce" },
-      "Seared Rainbow Trout": { type: "Meal: Entrée (3★)", info: "Cooking: Rainbow Trout + Tomato + Onion" },
-      "Shawarma": { type: "Meal: Entrée (4★)", info: "Cooking: Meat + Garlic + Rice + Cinnamon" },
-      "Simple Fried Perch": { type: "Meal: Entrée (3★)", info: "Cooking: Perch + Butter + Wheat" },
-      "Smoked Peanuts and Ribs": { type: "Meal: Entrée (2★)", info: "Cooking: Peanut + Pork/Meat" },
-      "Sole Meunière": { type: "Meal: Entrée (4★)", info: "Cooking: Sole + Wheat + Butter + Lemon" },
-      "Spaghetti Arrabbiata": { type: "Meal: Entrée (3★)", info: "Cooking: Chili Pepper + Tomato + Wheat" },
-      "Spicy Baked Bream": { type: "Meal: Entrée (3★)", info: "Cooking: Bream + Chili Pepper + Butter" },
-      "Steamed Fugu": { type: "Meal: Entrée (3★)", info: "Cooking: Fugu + Ginger + Garlic" },
-      "Sushi": { type: "Meal: Entrée (2★)", info: "Cooking: Any Fish + Rice" },
-      "Sweet & Sour Kingfish Steak": { type: "Meal: Entrée (3★)", info: "Cooking: Kingfish + Lemon + Sugarcane" },
-      "Tamales": { type: "Meal: Entrée (4★)", info: "Cooking: Corn + Meat + Chili Pepper + Cheese" },
-      "Tasty Salad": { type: "Meal: Entrée (4★)", info: "Cooking: Lettuce + Cucumber + Any Vegetable + Any Herb" },
-      "Tasty Veggies": { type: "Meal: Entrée (2★)", info: "Cooking: Any Vegetable + Any Spice" },
-      "Tekka Maki": { type: "Meal: Entrée (4★)", info: "Cooking: Tuna + Soya + Seaweed + Rice" },
-      "Teriyaki Salmon": { type: "Meal: Entrée (5★)", info: "Cooking: Salmon + Soya + Rice + Ginger + Sugarcane" },
-      "Tuna Burger": { type: "Meal: Entrée (5★)", info: "Cooking: Tuna + Wheat + Lemon + Onion + Any Vegetable" },
-      "Vegetarian Pizza": { type: "Meal: Entrée (5★)", info: "Cooking: Any 2 Vegetables + Tomato + Cheese + Wheat" },
-      "Vegetarian Stew": { type: "Meal: Entrée (3★)", info: "Cooking: Potato + Carrot + Onion" },
-      "Vegetarian Taco": { type: "Meal: Entrée (4★)", info: "Cooking: Corn + Any Vegetable + Chili Pepper + Cheese" },
-      "Walleye en Papillote": { type: "Meal: Entrée (4★)", info: "Cooking: Walleye + Basil + Oregano + Any Vegetable" },
-
-      // Desserts (Full table to Pooh's Birthday Cake)
-      "Apple Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Apple + Wheat + Butter" },
-      "Apple Sorbet": { type: "Meal: Dessert (3★)", info: "Cooking: Slush Ice + Apple + Sugarcane" },
-      "Aurora's Cake": { type: "Meal: Dessert (5★)", info: "Cooking: Wheat + Sugarcane + Egg + Milk + Any Fruit" },
-      "Banana Ice Cream": { type: "Meal: Dessert (4★)", info: "Cooking: Slush Ice + Banana + Milk + Sugarcane" },
-      "Banana Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Banana + Wheat + Butter" },
-      "Banana Split": { type: "Meal: Dessert (5★)", info: "Cooking: Slush Ice + Banana + Milk + Sugarcane + Any Sweet" },
-      "Beignets": { type: "Meal: Dessert (4★)", info: "Cooking: Canola + Wheat + Egg + Sugarcane" },
-      "Berry Salad": { type: "Meal: Dessert (3★)", info: "Cooking: Blueberry + Raspberry + Gooseberry" },
-      "Berry Sorbet": { type: "Meal: Dessert (4★)", info: "Cooking: Slush Ice + Raspberry + Gooseberry + Sugarcane" },
-      "Birthday Cake": { type: "Meal: Dessert (5★)", info: "Cooking: Wheat + Cocoa Bean + Sugarcane + Butter + Egg" },
-      "Biscuits": { type: "Meal: Dessert (3★)", info: "Cooking: Wheat + Sugarcane + Butter" },
-      "Blueberry Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Blueberry + Wheat + Butter" },
-      "Boba Tea": { type: "Meal: Dessert (2★)", info: "Cooking: Milk + Sugarcane" },
-      "Candy": { type: "Meal: Dessert (1★)", info: "Cooking: Any 1 Sweet" },
-      "Caramel Apples": { type: "Meal: Dessert (2★)", info: "Cooking: Apple + Sugarcane" },
-      "Carrot Cake": { type: "Meal: Dessert (4★)", info: "Cooking: Carrot + Wheat + Egg + Sugarcane" },
-      "Cheesecake": { type: "Meal: Dessert (4★)", info: "Cooking: Cheese + Wheat + Sugarcane + Any Fruit" },
-      "Cherry Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Cherry + Wheat + Butter" },
-      "Chocolate Chip Cookies": { type: "Meal: Dessert (4★)", info: "Cooking: Cocoa Bean + Wheat + Sugarcane + Butter" },
-      "Chocolate Ice Cream": { type: "Meal: Dessert (4★)", info: "Cooking: Cocoa Bean + Sugarcane + Milk + Slush Ice" },
-      "Chocolate Waffles": { type: "Meal: Dessert (4★)", info: "Cooking: Cocoa Bean + Wheat + Egg + Milk" },
-      "Coconut Boba Tea": { type: "Meal: Dessert (3★)", info: "Cooking: Milk + Sugarcane + Coconut" },
-      "Coconut Cake": { type: "Meal: Dessert (4★)", info: "Cooking: Coconut + Wheat + Egg + Sugarcane" },
-      "Coconut Ice Cream": { type: "Meal: Dessert (4★)", info: "Cooking: Coconut + Milk + Sugarcane + Slush Ice" },
-      "Crepe": { type: "Meal: Dessert (4★)", info: "Cooking: Wheat + Milk + Egg + Vanilla" },
-      "Dream Ice Cream": { type: "Meal: Dessert (3★)", info: "Cooking: Dreamlight Fruit + Milk + Slush Ice" },
-      "Fruit Salad": { type: "Meal: Dessert (1★)", info: "Cooking: Any 1 Fruit" },
-      "Fruit Sorbet": { type: "Meal: Dessert (2★)", info: "Cooking: Slush Ice + Any Fruit" },
-      "Gingerbread Cookies": { type: "Meal: Dessert (3★)", info: "Cooking: Ginger + Wheat + Sugarcane" },
-      "Gingerbread House": { type: "Meal: Dessert (5★)", info: "Cooking: Wheat + Ginger + Sugarcane + Vanilla + Egg" },
-      "Gooseberry Boba Tea": { type: "Meal: Dessert (3★)", info: "Cooking: Milk + Sugarcane + Gooseberry" },
-      "Grey Stuff": { type: "Meal: Dessert (3★)", info: "Cooking: Any Dairy (Milk/Cheese) + Cocoa Bean + Sugarcane" },
-      "Hot Cocoa": { type: "Meal: Dessert (3★)", info: "Cooking: Cocoa Bean + Milk + Sugarcane" },
-      "Ice Cream": { type: "Meal: Dessert (3★)", info: "Cooking: Slush Ice + Milk + Sugarcane" },
-      "Jam Waffles": { type: "Meal: Dessert (4★)", info: "Cooking: Any Fruit + Wheat + Egg + Milk" },
-      "Lemon Sorbet": { type: "Meal: Dessert (2★)", info: "Cooking: Lemon + Slush Ice" },
-      "Meringue Pie": { type: "Meal: Dessert (4★)", info: "Cooking: Lemon + Butter + Wheat + Egg" },
-      "Minnie's Gingerbread Cookies": { type: "Meal: Dessert (2★)", info: "Cooking: Wheat + Ginger" },
-      "Mint Boba Tea": { type: "Meal: Dessert (3★)", info: "Cooking: Milk + Sugarcane + Mint" },
-      "Mint Candy": { type: "Meal: Dessert (2★)", info: "Cooking: Mint + Sugarcane" },
-      "Mint Chocolate": { type: "Meal: Dessert (4★)", info: "Cooking: Mint + Cocoa Bean + Sugarcane + Butter" },
-      "Mint Sorbet": { type: "Meal: Dessert (2★)", info: "Cooking: Mint + Slush Ice" },
-      "\"My Hero\" Cookie": { type: "Meal: Dessert (3★)", info: "Cooking: Wheat + Butter + Any Sweet" },
-      "Pastry Cream and Fruits": { type: "Meal: Dessert (5★)", info: "Cooking: Any 3 Fruit + Milk + Sugarcane" },
-      "Pawpsicle": { type: "Meal: Dessert (3★)", info: "Cooking: Slush Ice + Sugarcane + Any Fruit" },
-      "Peanut Butter Waffles": { type: "Meal: Dessert (4★)", info: "Cooking: Peanut + Wheat + Egg + Milk" },
-      "Plain Snow Cones": { type: "Meal: Dessert (1★)", info: "Cooking: Slush Ice" },
-      "Pooh's Birthday Cake": { type: "Meal: Dessert (5★)", info: "Cooking: Honey/Honeycomb + Wheat + Sugarcane + Butter + Egg" },
-      "Raspberry Boba Tea": { type: "Meal: Dessert (3★)", info: "Cooking: Milk + Sugarcane + Raspberry" },
-      "Red Fruit Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Raspberry + Wheat + Butter" },
-      "Red Fruit Sorbet": { type: "Meal: Dessert (4★)", info: "Cooking: Slush Ice + Raspberry + Gooseberry + Sugarcane" },
-      "Root Beer": { type: "Meal: Dessert (3★)", info: "Cooking: Ginger + Sugarcane + Vanilla" },
-      "Shakes": { type: "Meal: Dessert (1★)", info: "Cooking: Milk or Dairy" },
-      "Snow White's Gooseberry Pie": { type: "Meal: Dessert (3★)", info: "Cooking: Gooseberry + Wheat + Butter" },
-      "Sour Snow Cones": { type: "Meal: Dessert (3★)", info: "Cooking: Slush Ice + Sugarcane + Lemon" },
-      "Spring Chocolate": { type: "Meal: Dessert (3★)", info: "Cooking: Cocoa Bean + Sugarcane + Vanilla" },
-      "Sweet Slush": { type: "Meal: Dessert (2★)", info: "Cooking: Slush Ice + Sugarcane" },
-      "Tiana's Famous Beignets": { type: "Meal: Dessert (4★)", info: "Cooking: Wheat + Canola + Egg + Sugarcane" },
-      "Tropical Pop": { type: "Meal: Dessert (4★)", info: "Cooking: Slush Ice + Coconut + Sugarcane + Any Fruit" },
-      "Vanilla Ice Cream": { type: "Meal: Dessert (4★)", info: "Cooking: Slush Ice + Milk + Sugarcane + Vanilla" },
-      "Waffles": { type: "Meal: Dessert (4★)", info: "Cooking: Wheat + Peanut + Milk + Egg" },
-      "Wedding Cake": { type: "Meal: Dessert (5★)", info: "Cooking: Wheat + Butter + Sugarcane + Vanilla + Egg" },
-      "Wonderland Cookies": { type: "Meal: Dessert (4★)", info: "Cooking: Vanilla + Sugarcane + Butter + Wheat" },
-      "Yule Log": { type: "Meal: Dessert (4★)", info: "Cooking: Cocoa Bean + Wheat + Vanilla + Cherry" },
-
-      // =======================================================================
-      // --- ALL FORAGED FLOWERS WITH SPAWN RATES & BIOME CAPS ---
-      // =======================================================================
-      // Plaza (Max 10 Flowers in Biome)
-      "Dandelion": { type: "Flower", info: "Foraging: Plaza (Max 4 spawn per biome | Spawns every 15-20 min)" },
-      "White & Pink Falling Hydrangea": { type: "Flower", info: "Foraging: Plaza & Dazzle Beach (Max 4 spawn | Spawns every 20 min)" },
-
-      // Peaceful Meadow (Max 10 Flowers in Biome)
-      "Green Rising Penstemon": { type: "Flower", info: "Foraging: Peaceful Meadow (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Purple Rising Penstemon": { type: "Flower", info: "Foraging: Peaceful Meadow (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Daisy": { type: "Flower", info: "Foraging: Peaceful Meadow (Max 4 spawn per biome | Spawns every 15-20 min)" },
-      "White Daisy": { type: "Flower", info: "Foraging: Peaceful Meadow (Max 4 spawn per biome | Spawns every 15-20 min)" },
-      "Yellow Daisy": { type: "Flower", info: "Foraging: Peaceful Meadow (Max 4 spawn per biome | Spawns every 15-20 min)" },
-
-      // Dazzle Beach (Max 10 Flowers in Biome)
-      "Blue Falling Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Blue Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Pink Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Purple Falling Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Purple Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Falling Hydrangea": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Sunflower": { type: "Flower", info: "Foraging: Dazzle Beach (Max 4 spawn per biome | Spawns every 20 min)" },
-
-      // Forest of Valor (Max 10 Flowers in Biome)
-      "Blue Bell Flower": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Orange Star Lily": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Purple Bell Flower": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Bell Flower": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20 min)" },
-      "White Bell Flower": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Yellow Bell Flower": { type: "Flower", info: "Foraging: Forest of Valor (Max 4 spawn per biome | Spawns every 20 min)" },
-
-      // Glade of Trust (Max 10 Flowers in Biome)
-      "Blue Marsh Milkweed": { type: "Flower", info: "Foraging: Glade of Trust (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Orange Marsh Milkweed": { type: "Flower", info: "Foraging: Glade of Trust (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Orange & Red Marsh Milkweed": { type: "Flower", info: "Foraging: Glade of Trust (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Purple Marsh Milkweed": { type: "Flower", info: "Foraging: Glade of Trust (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "White Marsh Milkweed": { type: "Flower", info: "Foraging: Glade of Trust (Max 3 spawn per biome | Spawns every 30-40 min)" },
-
-      // Sunlit Plateau (Max 10 Flowers in Biome)
-      "Orange Houseleek": { type: "Flower", info: "Foraging: Sunlit Plateau (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Pink Bromeliad": { type: "Flower", info: "Foraging: Sunlit Plateau (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Pink Houseleek": { type: "Flower", info: "Foraging: Sunlit Plateau (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Bromeliad": { type: "Flower", info: "Foraging: Sunlit Plateau (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Yellow Bromeliad": { type: "Flower", info: "Foraging: Sunlit Plateau (Max 3 spawn per biome | Spawns every 35-45 min)" },
-
-      // Frosted Heights (Max 10 Flowers in Biome)
-      "Black Passion Lily": { type: "Flower", info: "Foraging: Frosted Heights (Max 2-3 spawn per biome | Rare: Spawns every 45-60 min)" },
-      "Blue Passion Lily": { type: "Flower", info: "Foraging: Frosted Heights (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Green Passion Lily": { type: "Flower", info: "Foraging: Frosted Heights (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Passion Lily": { type: "Flower", info: "Foraging: Frosted Heights (Max 4 spawn per biome | Spawns every 20 min)" },
-      "White Passion Lily": { type: "Flower", info: "Foraging: Frosted Heights (Max 4 spawn per biome | Spawns every 20 min)" },
-
-      // Forgotten Lands (Max 10 Flowers in Biome)
-      "Orange Nasturtium": { type: "Flower", info: "Foraging: Forgotten Lands (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Purple Impatiens": { type: "Flower", info: "Foraging: Forgotten Lands (Max 4 spawn per biome | Spawns every 20-30 min)" },
-      "Red Nasturtium": { type: "Flower", info: "Foraging: Forgotten Lands (Max 4 spawn per biome | Spawns every 20 min)" },
-      "White Impatiens": { type: "Flower", info: "Foraging: Forgotten Lands (Max 4 spawn per biome | Spawns every 20 min)" },
-      "Yellow Nasturtium": { type: "Flower", info: "Foraging: Forgotten Lands (Max 4 spawn per biome | Spawns every 20 min)" },
-
-      // Eternity Isle Flowers (DLC)
-      "Bird of Paradise": { type: "Flower (DLC)", info: "Foraging: Spawns in The Grasslands & The Promenade (Max 4 per area)" },
-      "Cactus Flower": { type: "Flower (DLC)", info: "Foraging: Spawns in The Plains, The Oasis, & The Borderlands (Max 4 per area)" },
-      "Flytrap": { type: "Flower (DLC)", info: "Foraging: Spawns in The Wild Tangle (Max 4 per area)" },
-      "Glass Flower": { type: "Flower (DLC)", info: "Foraging: Spawns in The Plains & The Wastes (Max 4 per area)" },
-      "Luminescent Flower": { type: "Flower (DLC)", info: "Foraging: Spawns in The Overlook & The Ruins (Max 4 per area)" },
-      "Pitcher Plant": { type: "Flower (DLC)", info: "Foraging: Spawns in The Grove & The Lagoon (Max 4 per area)" },
-
-      // =======================================================================
-      // --- ALL FORAGED INGREDIENTS, CROPS, SEEDS & PANTRY ---
-      // =======================================================================
-      "Agave": { type: "Spice (DLC)", info: "Foraging: The Plains, The Wastes, & The Borderlands (Glittering Dunes)" },
-      "Apple": { type: "Fruit", info: "Harvest Trees: Plaza & Forgotten Lands (Yields 3 per tree)" },
-      "Asparagus Seed": { type: "Seed", info: "Goofy's Stall: Frosted Heights (150 Coins) - Grow Time: 2h 15m | Waters: 2 | Yield: 3" },
-      "Asparagus": { type: "Crop", info: "Harvested in Frosted Heights (Grown from Asparagus Seeds)" },
-      "Bamboo Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (30 Coins) - Grow Time: 8m | Waters: 1 | Yield: 2" },
-      "Bamboo": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Banana": { type: "Fruit", info: "Harvest Trees: Peaceful Meadow & Dazzle Beach (Yields 3 per tree)" },
-      "Basil": { type: "Spice", info: "Foraging: Ground herb sprout in Peaceful Meadow" },
-      "Beans Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Plains (45 Coins) - Grow Time: 1h | Waters: 1 | Yield: 3" },
-      "Beans": { type: "Crop (DLC)", info: "Harvested in The Plains (Eternity Isle)" },
-      "Bell Pepper Seed": { type: "Seed", info: "Goofy's Stall: Forest of Valor (12 Coins) - Grow Time: 15m | Waters: 1 | Yield: 1" },
-      "Bell Pepper": { type: "Crop", info: "Harvested in Forest of Valor (Grown from Bell Pepper Seeds)" },
-      "Blueberry": { type: "Fruit", info: "Harvest Bushes: Forest of Valor & Dazzle Beach (Yields 3 per bush)" },
-      "Broccoli Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (60 Coins) - Grow Time: 40m | Waters: 1 | Yield: 1" },
-      "Broccoli": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Butter": { type: "Pantry", info: "Purchased from Chez Remy Pantry (82 Star Coins)" },
-      "Cabbage Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (100 Coins) - Grow Time: 1h | Waters: 2 | Yield: 2" },
-      "Cabbage": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Cactoberry": { type: "Fruit (DLC)", info: "Harvest Bushes: The Plains, The Oasis, & The Borderlands (Yields 3)" },
-      "Canola Seed": { type: "Seed", info: "Goofy's Stall: Forest of Valor (25 Coins) - Grow Time: 35m | Waters: 3 | Yield: 1" },
-      "Canola": { type: "Crop", info: "Harvested in Forest of Valor (Grown from Canola Seeds)" },
-      "Carrot Seed": { type: "Seed", info: "Goofy's Stall: Peaceful Meadow (10 Coins) - Grow Time: 15m | Waters: 1 | Yield: 1" },
-      "Carrot": { type: "Crop", info: "Harvested in Peaceful Meadow (Grown from Carrot Seeds)" },
-      "Celery Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Docks (20 Coins) - Grow Time: 10m | Waters: 1 | Yield: 1" },
-      "Celery": { type: "Crop (DLC)", info: "Harvested in The Docks (Eternity Isle)" },
-      "Cheese": { type: "Pantry", info: "Purchased from Chez Remy Pantry (180 Star Coins)" },
-      "Cherry": { type: "Fruit", info: "Harvest Trees: Frosted Heights & Sunlit Plateau (Yields 3 per tree)" },
-      "Chili Pepper Seed": { type: "Seed", info: "Goofy's Stall: Sunlit Plateau (20 Coins) - Grow Time: 45m | Waters: 1 | Yield: 1" },
-      "Chili Pepper": { type: "Crop", info: "Harvested in Sunlit Plateau (Grown from Chili Pepper Seeds)" },
-      "Cinnamon": { type: "Spice (DLC)", info: "Foraging: Ground spice in The Wild Tangle (Eternity Isle)" },
-      "Clam": { type: "Seafood", info: "Foraging: Found lying on sand at Dazzle Beach" },
-      "Cocoa Bean": { type: "Sweet / Fruit", info: "Harvest Trees: Glade of Trust & Sunlit Plateau (Yields 3 per tree)" },
-      "Coconut": { type: "Fruit", info: "Harvest Palm Trees on Dazzle Beach (Unlocked via Maui quest - Yields 3)" },
-      "Coffee Bean": { type: "Fruit", info: "Harvest Bushes: Glade of Trust (Unlocked via Stitch quest - Yields 3)" },
-      "Corn Seed": { type: "Seed", info: "Goofy's Stall: Dazzle Beach (15 Coins) - Grow Time: 15m | Waters: 1 | Yield: 2" },
-      "Corn": { type: "Crop", info: "Harvested in Dazzle Beach (Grown from Corn Seeds)" },
-      "Cosmulberry": { type: "Fruit (DLC)", info: "Harvest Bushes: The Overlook & The Ruins (Eternity Isle)" },
-      "Cotton Seed": { type: "Seed", info: "Goofy's Stall: Sunlit Plateau (42 Coins) - Grow Time: 25m | Waters: 3 | Yield: 1" },
-      "Cotton": { type: "Crop", info: "Harvested in Sunlit Plateau (Grown from Cotton Seeds)" },
-      "Cucumber Seed": { type: "Seed", info: "Goofy's Stall: Frosted Heights (40 Coins) - Grow Time: 1h 15m | Waters: 1 | Yield: 1" },
-      "Cucumber": { type: "Crop", info: "Harvested in Frosted Heights (Grown from Cucumber Seeds)" },
-      "Cumin": { type: "Spice (DLC)", info: "Foraging: Ground spice in Ancient's Landing (Eternity Isle)" },
-      "Dreamlight Fruit": { type: "Fruit", info: "Harvest Dreamlight Trees across biomes (Simba questline)" },
-      "Egg": { type: "Pantry", info: "Purchased from Chez Remy Pantry (220 Star Coins)" },
-      "Eggplant Seed": { type: "Seed", info: "Goofy's Stall: Frosted Heights (95 Coins) - Grow Time: 3h | Waters: 2 | Yield: 1" },
-      "Eggplant": { type: "Crop", info: "Harvested in Frosted Heights (Grown from Eggplant Seeds)" },
-      "Figs": { type: "Fruit (DLC)", info: "Harvest Fig Trees in The Docks & The Courtyard (Eternity Isle)" },
-      "Flute Root Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Plains (70 Coins) - Grow Time: 1h 15m | Waters: 2 | Yield: 2" },
-      "Flute Root": { type: "Crop (DLC)", info: "Harvested in The Plains (Eternity Isle)" },
-      "Garlic": { type: "Spice", info: "Foraging: Ground herb sprout in Forest of Valor" },
-      "Ginger": { type: "Spice", info: "Foraging: Ground herb sprout in Forgotten Lands" },
-      "Gooseberry": { type: "Fruit", info: "Harvest Bushes: Frosted Heights & Forgotten Lands (Yields 3 per bush)" },
-      "Grapes": { type: "Fruit (DLC)", info: "Harvest Grape Bushes in Ancient's Landing (Eternity Isle)" },
-      "Leek Seed": { type: "Seed", info: "Goofy's Stall: Forgotten Lands (120 Coins) - Grow Time: 2h | Waters: 2 | Yield: 1" },
-      "Leek": { type: "Crop", info: "Harvested in Forgotten Lands (Grown from Leek Seeds)" },
-      "Lemon": { type: "Fruit", info: "Harvest Trees: Forest of Valor & Glade of Trust (Yields 3 per tree)" },
-      "Lettuce Seed": { type: "Seed", info: "Goofy's Stall: Peaceful Meadow (3 Coins) - Grow Time: 3m | Waters: 1 | Yield: 1" },
-      "Lettuce": { type: "Crop", info: "Harvested in Peaceful Meadow (Grown from Lettuce Seeds)" },
-      "Majestea": { type: "Spice (DLC)", info: "Foraging: Ground herb in The Overlook & The Ruins (Eternity Isle)" },
-      "Melon Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Plains (40 Coins) - Grow Time: 1h | Waters: 1 | Yield: 1" },
-      "Melon": { type: "Crop (DLC)", info: "Harvested in The Plains (Eternity Isle)" },
-      "Milk": { type: "Pantry", info: "Purchased from Chez Remy Pantry (230 Star Coins)" },
-      "Mint": { type: "Spice", info: "Foraging: Ground herb sprout in Frosted Heights" },
-      "Mushroom": { type: "Spice / Veg", info: "Foraging: Glade of Trust (Ground spawn or clearing purple mushrooms)" },
-      "Nestling Pear": { type: "Fruit (DLC)", info: "Harvest Pear Trees in The Overlook & The Ruins (Eternity Isle)" },
-      "Okra Seed": { type: "Seed", info: "Goofy's Stall: Glade of Trust (135 Coins) - Grow Time: 2h | Waters: 1 | Yield: 3" },
-      "Okra": { type: "Crop", info: "Harvested in Glade of Trust (Grown from Okra Seeds)" },
-      "Onion Seed": { type: "Seed", info: "Goofy's Stall: Forest of Valor (50 Coins) - Grow Time: 1h 15m | Waters: 2 | Yield: 1" },
-      "Onion": { type: "Crop", info: "Harvested in Forest of Valor (Grown from Onion Seeds)" },
-      "Oregano": { type: "Spice", info: "Foraging: Ground herb sprout in Plaza" },
-      "Oyster": { type: "Seafood", info: "Foraging: Found lying on sand at Dazzle Beach" },
-      "Peanut": { type: "Pantry", info: "Purchased from Chez Remy Pantry (Unlocked via Remy quest)" },
-      "Pineapple Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (200 Coins) - Grow Time: 3h | Waters: 3 | Yield: 1" },
-      "Pineapple": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Pork": { type: "Meat (DLC)", info: "Purchased from Gaston's Meat Stall in Glittering Dunes (Eternity Isle)" },
-      "Potato Seed": { type: "Seed", info: "Goofy's Stall: Forgotten Lands (55 Coins) - Grow Time: 35m | Waters: 3 | Yield: 1" },
-      "Potato": { type: "Crop", info: "Harvested in Forgotten Lands (Grown from Potato Seeds)" },
-      "Poultry": { type: "Meat (DLC)", info: "Purchased from Gaston's Meat Stall in Glittering Dunes (Eternity Isle)" },
-      "Pumpkin Seed": { type: "Seed", info: "Goofy's Stall: Forgotten Lands (275 Coins) - Grow Time: 4h | Waters: 2 | Yield: 1" },
-      "Pumpkin": { type: "Crop", info: "Harvested in Forgotten Lands (Grown from Pumpkin Seeds)" },
-      "Raspberry": { type: "Fruit", info: "Harvest Bushes: Plaza & Peaceful Meadow (Yields 3 per bush)" },
-      "Rice Seed": { type: "Seed", info: "Goofy's Stall: Glade of Trust (35 Coins) - Grow Time: 50m | Waters: 2 | Yield: 2" },
-      "Rice": { type: "Crop", info: "Harvested in Glade of Trust (Grown from Rice Seeds)" },
-      "Ruby Lentil Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (110 Coins) - Grow Time: 2h | Waters: 2 | Yield: 3" },
-      "Ruby Lentils": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Scallop": { type: "Seafood", info: "Foraging: Found lying on sand at Dazzle Beach" },
-      "Seaweed": { type: "Foragable", info: "Fishing: Cast rod into open water away from ripples" },
-      "Slush Ice": { type: "Pantry", info: "Purchased from Chez Remy Pantry (Unlocked via Remy Level 10 quest)" },
-      "Soya Seed": { type: "Seed", info: "Goofy's Stall: Sunlit Plateau (60 Coins) - Grow Time: 1h 30m | Waters: 1 | Yield: 3" },
-      "Soya": { type: "Crop", info: "Harvested in Sunlit Plateau (Grown from Soya Seeds)" },
-      "Spinach Seed": { type: "Seed", info: "Goofy's Stall: Glade of Trust (45 Coins) - Grow Time: 1h | Waters: 2 | Yield: 3" },
-      "Spinach": { type: "Crop", info: "Harvested in Glade of Trust (Grown from Spinach Seeds)" },
-      "Strawberry": { type: "Fruit (DLC)", info: "Harvest Bushes: The Grasslands & The Promenade (Eternity Isle)" },
-      "Sugarcane Seed": { type: "Seed", info: "Goofy's Stall: Dazzle Beach (5 Coins) - Grow Time: 7m | Waters: 1 | Yield: 1" },
-      "Sugarcane": { type: "Crop", info: "Harvested in Dazzle Beach (Grown from Sugarcane Seeds)" },
-      "Tomato Seed": { type: "Seed", info: "Goofy's Stall: Dazzle Beach (8 Coins) - Grow Time: 25m | Waters: 2 | Yield: 3" },
-      "Tomato": { type: "Crop", info: "Harvested in Dazzle Beach (Grown from Tomato Seeds)" },
-      "Turnip Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Wild Tangle (150 Coins) - Grow Time: 4h | Waters: 2 | Yield: 2" },
-      "Turnip": { type: "Crop (DLC)", info: "Harvested in The Wild Tangle (Eternity Isle)" },
-      "Vanilla": { type: "Spice / Sweet", info: "Foraging: Ground herb sprout in Sunlit Plateau" },
-      "Venison": { type: "Meat (DLC)", info: "Purchased from Gaston's Meat Stall in Glittering Dunes (Eternity Isle)" },
-      "Wheat Seed": { type: "Seed", info: "Goofy's Stall: Peaceful Meadow (1 Coin) - Grow Time: 1m | Waters: 1 | Yield: 2" },
-      "Wheat": { type: "Crop", info: "Harvested in Peaceful Meadow (Grown from Wheat Seeds)" },
-      "Yam Seed": { type: "Seed (DLC)", info: "Goofy's Stall: The Plains (15 Coins) - Grow Time: 15m | Waters: 1 | Yield: 1" },
-      "Yam": { type: "Crop (DLC)", info: "Harvested in The Plains (Eternity Isle)" },
-      "Zucchini Seed": { type: "Seed", info: "Goofy's Stall: Sunlit Plateau (30 Coins) - Grow Time: 40m | Waters: 2 | Yield: 2" },
-      "Zucchini": { type: "Crop", info: "Harvested in Sunlit Plateau (Grown from Zucchini Seeds)" },
-
-     // =======================================================================
-      // --- ALL GEMS & SHINY VARIANTS (EXACT WIKI DATA & SELL PRICES) ---
-      // =======================================================================
-
-      // Alexandrite
-      "Alexandrite": { type: "Gem", info: "Mining: The Wastes, The Oasis (Sell: 350 Star Coins)" },
-      "Shiny Alexandrite": { type: "Gem (Rare)", info: "Mining: The Wastes, The Oasis (Sell: 1,400 Star Coins)" },
-
-      // Amethyst
-      "Amethyst": { type: "Gem", info: "Mining: Frosted Heights, Forgotten Lands (Sell: 500 Star Coins)" },
-      "Shiny Amethyst": { type: "Gem (Rare)", info: "Mining: Frosted Heights, Forgotten Lands (Sell: 2,000 Star Coins)" },
-
-      // Aquamarine
-      "Aquamarine": { type: "Gem", info: "Mining: Dazzle Beach, Forest of Valor (Sell: 250 Star Coins)" },
-      "Shiny Aquamarine": { type: "Gem (Rare)", info: "Mining: Dazzle Beach, Forest of Valor (Sell: 1,000 Star Coins)" },
-
-      // Blue Zircon
-      "Blue Zircon": { type: "Gem", info: "Mining: The Lagoon (Sell: 500 Star Coins)" },
-      "Shiny Blue Zircon": { type: "Gem (Rare)", info: "Mining: The Lagoon (Sell: 2,000 Star Coins)" },
-
-      // Bumblestone
-      "Bumblestone": { type: "Gem", info: "Mining: The Borderlands (Sell: 400 Star Coins)" },
-      "Shiny Bumblestone": { type: "Gem (Rare)", info: "Mining: The Borderlands (Sell: 1,600 Star Coins)" },
-
-      // Citrine
-      "Citrine": { type: "Gem", info: "Mining: Glade of Trust, Sunlit Plateau (Sell: 380 Star Coins)" },
-      "Shiny Citrine": { type: "Gem (Rare)", info: "Mining: Glade of Trust, Sunlit Plateau (Sell: 1,520 Star Coins)" },
-
-      // Diamond
-      "Diamond": { type: "Gem", info: "Mining: Forgotten Lands (Sell: 600 Star Coins)" },
-      "Shiny Diamond": { type: "Gem (Rare)", info: "Mining: Forgotten Lands (Sell: 2,400 Star Coins)" },
-
-      // Emerald
-      "Emerald": { type: "Gem", info: "Mining: Forest of Valor, Glade of Trust (Sell: 325 Star Coins)" },
-      "Shiny Emerald": { type: "Gem (Rare)", info: "Mining: Forest of Valor, Glade of Trust (Sell: 1,300 Star Coins)" },
-
-      // Evergem
-      "Evergem": { type: "Gem", info: "Mining: The Ruins (Sell: 300 Star Coins)" },
-      "Shiny Evergem": { type: "Gem (Rare)", info: "Mining: The Ruins (Sell: 1,200 Star Coins)" },
-
-      // Garnet
-      "Garnet": { type: "Gem", info: "Mining: Plaza, Peaceful Meadow, The Plains, The Wastes (Sell: 160 Star Coins)" },
-      "Shiny Garnet": { type: "Gem (Rare)", info: "Mining: Plaza, Peaceful Meadow, The Plains, The Wastes (Sell: 640 Star Coins)" },
-
-      // Honey Agate
-      "Honey Agate": { type: "Gem", info: "Mining: Honeyglow Woods (Sell: 400 Star Coins)" },
-      "Shiny Honey Agate": { type: "Gem (Rare)", info: "Mining: Honeyglow Woods (Sell: 1,600 Star Coins)" },
-
-      // Honeycomb Stone
-      "Honeycomb Stone": { type: "Gem", info: "Mining: Pixie Acres (Sell: 550 Star Coins)" },
-      "Shiny Honeycomb Stone": { type: "Gem (Rare)", info: "Mining: Pixie Acres (Sell: 2,200 Star Coins)" },
-
-      // Jade
-      "Jade": { type: "Gem", info: "Mining: The Courtyard, The Overlook (Sell: 250 Star Coins)" },
-      "Shiny Jade": { type: "Gem (Rare)", info: "Mining: The Courtyard, The Overlook (Sell: 1,000 Star Coins)" },
-
-      // Jasper
-      "Jasper": { type: "Gem", info: "Mining: Glamour Gulch (Sell: 400 Star Coins)" },
-      "Shiny Jasper": { type: "Gem (Rare)", info: "Mining: Glamour Gulch (Sell: 1,600 Star Coins)" },
-
-      // Magma
-      "Magma": { type: "Gem", info: "Mining: Mythopia (Sell: 400 Star Coins)" },
-      "Shiny Magma": { type: "Gem (Rare)", info: "Mining: Mythopia (Sell: 1,600 Star Coins)" },
-
-      // Onyx
-      "Onyx": { type: "Mineral", info: "Mining: Everywhere across all biomes (Sell: 300 Star Coins)" },
-
-      // Opal
-      "Opal": { type: "Gem", info: "Mining: The Bind (Sell: 300 Star Coins)" },
-      "Shiny Opal": { type: "Gem (Rare)", info: "Mining: The Bind (Sell: 1,200 Star Coins)" },
-
-      // Peridot
-      "Peridot": { type: "Gem", info: "Mining: Peaceful Meadow, Dazzle Beach, The Grasslands, The Promenade (Sell: 200 Star Coins)" },
-      "Shiny Peridot": { type: "Gem (Rare)", info: "Mining: Peaceful Meadow, Dazzle Beach, The Grasslands, The Promenade (Sell: 800 Star Coins)" },
-
-      // Pure Ice
-      "Pure Ice": { type: "Gem", info: "Mining: Everafter (Sell: 300 Star Coins)" },
-      "Shiny Pure Ice": { type: "Gem (Rare)", info: "Mining: Everafter (Sell: 1,200 Star Coins)" },
-
-      // Pyrite
-      "Pyrite": { type: "Gem", info: "Mining: Wishing Alps (Sell: 250 Star Coins)" },
-      "Shiny Pyrite": { type: "Gem (Rare)", info: "Mining: Wishing Alps (Sell: 1,000 Star Coins)" },
-
-      // Ruby
-      "Ruby": { type: "Gem", info: "Mining: Vitalys Mine, Mythopia (Sell: 350 Star Coins)" },
-      "Shiny Ruby": { type: "Gem (Rare)", info: "Mining: Vitalys Mine, Mythopia (Sell: 1,400 Star Coins)" },
-
-      // Sapphire
-      "Sapphire": { type: "Gem", info: "Mining: Vitalys Mine (Sell: 350 Star Coins)" },
-      "Shiny Sapphire": { type: "Gem (Rare)", info: "Mining: Vitalys Mine (Sell: 1,400 Star Coins)" },
-
-      // Star Sapphire
-      "Star Sapphire": { type: "Gem", info: "Mining: Everafter (Sell: 450 Star Coins)" },
-      "Shiny Star Sapphire": { type: "Gem (Rare)", info: "Mining: Everafter (Sell: 1,800 Star Coins)" },
-
-      // Spinel
-      "Spinel": { type: "Gem", info: "Mining: The Promenade, The Grove (Sell: 450 Star Coins)" },
-      "Shiny Spinel": { type: "Gem (Rare)", info: "Mining: The Promenade, The Grove (Sell: 1,800 Star Coins)" },
-
-      // Topaz
-      "Topaz": { type: "Gem", info: "Mining: Plaza, The Docks, The Courtyard, The Bind (Sell: 240 Star Coins)" },
-      "Shiny Topaz": { type: "Gem (Rare)", info: "Mining: Plaza, The Docks, The Courtyard, The Bind (Sell: 960 Star Coins)" },
-
-      // Tourmaline
-      "Tourmaline": { type: "Gem", info: "Mining: Sunlit Plateau, Frosted Heights (Sell: 420 Star Coins)" },
-      "Shiny Tourmaline": { type: "Gem (Rare)", info: "Mining: Sunlit Plateau, Frosted Heights (Sell: 1,680 Star Coins)" },
-
-      // Vitalys Crystal
-      "Vitalys Crystal": { type: "Mineral", info: "Mining: Vitalys Mine (Sell: 30 Star Coins)" },
-      // Base Ores & Raw Materials
-      "Clay": { type: "Material", info: "Digging: Muddy ground in Glade of Trust, Sunlit Plateau, & Forgotten Lands" },
-      "Coal Ore": { type: "Material", info: "Mining: Found in all mining rock nodes across all biomes" },
-      "Copper": { type: "Material (DLC)", info: "Mining: Found in rock nodes throughout Ancient's Landing & Glittering Dunes" },
-      "Crystal": { type: "Material", info: "Mining: Rock nodes in Forgotten Lands" },
-      "Dark Wood": { type: "Material", info: "Foraging: Ground near trees in Forgotten Lands" },
-      "Dream Shard": { type: "Material", info: "Foraging / Digging: Clear Night Thorns or dig sparkling ground holes" },
-      "Dry Wood": { type: "Material", info: "Foraging: Ground near trees in Sunlit Plateau, Frosted Heights, & Forgotten Lands" },
-      "Gold Nugget": { type: "Material", info: "Mining: Sunlit Plateau, Frosted Heights, Forgotten Lands, & Borderlands" },
-      "Hardwood": { type: "Material", info: "Foraging: Forest of Valor, Glade of Trust, Sunlit Plateau, & Frosted Heights" },
-      "Iron Ore": { type: "Material", info: "Mining: Forest of Valor, Glade of Trust, Sunlit Plateau, & Frosted Heights" },
-      "Night Shard": { type: "Material", info: "Digging: Dig sparkling ground holes in any biome" },
-      "Pebbles": { type: "Material", info: "Digging: Dazzle Beach, Forest of Valor, Sunlit Plateau, & Forgotten Lands" },
-      "Plastic Scrap": { type: "Material (DLC)", info: "Fishing / Mining: Fish in open water without ripples in Ancient's Landing" },
-      "Red Algae": { type: "Material", info: "Fishing: Rare bonus drop when fishing anywhere" },
-      "Rich Soil": { type: "Material", info: "Farming: Random bonus drop when harvesting any planted crop" },
-      "Sand": { type: "Material", info: "Digging: Dazzle Beach sand & breaking sea debris corals" },
-      "Snowball": { type: "Material", info: "Digging / Foraging: Frosted Heights ground & breaking ice blocks" },
-      "Softwood": { type: "Material", info: "Foraging: Plaza, Peaceful Meadow, Forest of Valor, & Glade of Trust" },
-      "Soil": { type: "Material", info: "Digging: Ground in any biome" },
-      "Stone": { type: "Material", info: "Mining / Digging: Found from breaking any rocks or mining nodes everywhere" },
-      "Tin": { type: "Material (DLC)", info: "Mining: Rock nodes throughout The Storybook Vale" },
-      "Tropical Wood": { type: "Material (DLC)", info: "Foraging: Ground around trees in The Wild Tangle (Eternity Isle)" },
-      "Ancient Wood": { type: "Material (DLC)", info: "Foraging: Ground around trees in Eternity Isle" },
-      "Zinc": { type: "Material (DLC)", info: "Mining: Rock nodes in The Wild Tangle (Eternity Isle)" },
-
-      // =======================================================================
-      // --- ALL CRAFTING ITEMS, REFINED MATERIALS & POTIONS ---
-      // =======================================================================
-      "Brass Ingot": { type: "Crafting (DLC)", info: "Crafting Station: 3x Copper + 2x Zinc + 1x Coal Ore" },
-      "Bronze Ingot": { type: "Crafting (DLC)", info: "Crafting Station: 4x Copper + 1x Tin + 1x Coal Ore" },
-      "Empty Vial": { type: "Crafting", info: "Crafting Station: 3x Glass" },
-      "Fabric": { type: "Crafting", info: "Crafting Station: 5x Cotton" },
-      "Fiber": { type: "Crafting", info: "Crafting Station: 1x Seaweed (Yields 5 Fiber)" },
-      "Glass": { type: "Crafting", info: "Crafting Station: 5x Sand + 1x Coal Ore" },
-      "Gold Ingot": { type: "Crafting", info: "Crafting Station: 5x Gold Nugget + 1x Coal Ore" },
-      "Iron Ingot": { type: "Crafting", info: "Crafting Station: 5x Iron Ore + 1x Coal Ore" },
-      "Purified Night Shard": { type: "Crafting", info: "Crafting Station: 5x Night Shard + 1x Dream Shard" },
-      "Rope": { type: "Crafting", info: "Crafting Station: 8x Fiber" },
-      "Tinkering Parts": { type: "Crafting", info: "Crafting Station: 2x Iron Ingot (Yields 3 Tinkering Parts)" },
-      "Treated Wood": { type: "Crafting", info: "Crafting Station: 1x Softwood + 1x Dry Wood" },
-
-      // Potions & Miracle Enchantments
-      "Miracle Growth Elixir": { type: "Potion", info: "Crafting: 10x Vitalys Crystal + 10x Rich Soil + 500x Dreamlight" },
-      "Even More Miraculous Growth Elixir": { type: "Potion", info: "Crafting: 25x Vitalys Crystal + 25x Rich Soil + 1000x Dreamlight" },
-      "Miracle Pickaxe Polish": { type: "Potion", info: "Crafting: 10x Vitalys Crystal + 5x Onyx + 500x Dreamlight" },
-      "Even More Miraculous Pickaxe Polish": { type: "Potion", info: "Crafting: 25x Vitalys Crystal + 12x Onyx + 1000x Dreamlight" },
-      "Miracle Shovel Varnish": { type: "Potion", info: "Crafting: 10x Vitalys Crystal + 10x Dry Wood + 500x Dreamlight" },
-      "Even More Miraculous Shovel Varnish": { type: "Potion", info: "Crafting: 25x Vitalys Crystal + 25x Dry Wood + 1000x Dreamlight" },
-      "Miracle Fishing Bait": { type: "Potion", info: "Crafting: 10x Vitalys Crystal + 5x Red Algae + 500x Dreamlight" },
-      "Even More Miraculous Fishing Bait": { type: "Potion", info: "Crafting: 25x Vitalys Crystal + 12x Red Algae + 1000x Dreamlight" },
-      "Miracle Hourglass Polish": { type: "Potion (DLC)", info: "Crafting: 10x Vitalys Crystal + 5x Blue Zircon + 500x Dreamlight" },
-      "Even More Miraculous Hourglass Polish": { type: "Potion (DLC)", info: "Crafting: 25x Vitalys Crystal + 12x Blue Zircon + 1000x Dreamlight" },
-
-      // Training Manuals
-      "Digging Training Manual": { type: "Manual", info: "Crafting: 5000x Dreamlight + 100x Pebbles + 100x Sand + 100x Soil" },
-      "Fishing Training Manual": { type: "Manual", info: "Crafting: 5000x Dreamlight + 2x Swordfish + 5x Bream + 10x Herring" },
-      "Foraging Training Manual": { type: "Manual", info: "Crafting: 5000x Dreamlight + 30x Banana + 30x Blueberry + 30x Basil" },
-      "Gardening Training Manual": { type: "Manual", info: "Crafting: 5000x Dreamlight + 40x Corn + 60x Tomato + 20x Sugarcane" },
-      "Mining Training Manual": { type: "Manual", info: "Crafting: 5000x Dreamlight + 2x Shiny Emerald + 3x Topaz + 5x Gold Ingot" },
-      "Timebending Training Manual": { type: "Manual (DLC)", info: "Crafting: 5000x Mist + 10x Ancient Core (Level 1) + 10x Dinglehopper + 10x Pink Bow" },
-
-      // Functional & Utility Items
-      "Small Chest": { type: "Functional", info: "Crafting: 25x Softwood + 25x Stone" },
-      "Medium Chest": { type: "Functional", info: "Crafting: 1x Small Chest + 25x Hardwood + 5x Iron Ingot + 1000x Dreamlight" },
-      "Large Chest": { type: "Functional", info: "Crafting: 1x Medium Chest + 25x Dark Wood + 5x Gold Ingot + 5000x Dreamlight" },
-      "Basic Cooking Station": { type: "Functional", info: "Crafting: 2x Iron Ingot + 10x Hardwood + 3x Glass" },
-      "Crafting Station": { type: "Functional", info: "Crafting: 10x Iron Ingot + 20x Hardwood + 10x Stone" },
-      "Mannequin": { type: "Functional", info: "Crafting: 15x Softwood + 15x Fiber" },
-      "Signpost": { type: "Functional", info: "Crafting: 5x Softwood" },
-      "Trellis": { type: "Functional", info: "Crafting: 15x Softwood + 3x Soil + 2x White & Pink Falling Hydrangea" },
-      "Wrought Iron Arch": { type: "Functional", info: "Crafting: 10x Wrought Iron" },
-      "Fishing Trap": { type: "Functional", info: "Crafting: 8x Hardwood + 4x Rope + 2x Iron Ingot" },
-
-      // =======================================================================
-      // --- ALL FISH & SEAFOOD (DREAMLIGHT VALLEY, ETERNITY ISLE, STORYBOOK VALE) ---
-      // =======================================================================
-      "Angelfish": { type: "Fish", info: "Fishing: Forgotten Lands (Orange Ripple)" },
-      "Bass": { type: "Fish", info: "Fishing: Peaceful Meadow, Forest of Valor, Sunlit Plateau (Open Water / No Ripple)" },
-      "Blowfish": { type: "Fish (DLC)", info: "Fishing: The Oasis (Eternity Isle - Orange Ripple)" },
-      "Bream": { type: "Fish", info: "Fishing: Peaceful Meadow (Blue Ripple)" },
-      "Carp": { type: "Fish", info: "Fishing: Forest of Valor, Sunlit Plateau (Blue Ripple)" },
-      "Catfish": { type: "Fish", info: "Fishing: Peaceful Meadow (Orange Ripple)" },
-      "Cod": { type: "Fish", info: "Fishing: Dazzle Beach, Forgotten Lands, Glade of Trust (White Ripple)" },
-      "Crab": { type: "Seafood", info: "Fishing: Frosted Heights (Blue Ripple)" },
-      "Dunefish": { type: "Fish (DLC)", info: "Fishing: The Oasis (Eternity Isle - Blue Ripple)" },
-      "Fugu": { type: "Fish", info: "Fishing: Dazzle Beach (Orange Ripple ONLY during Rain/Thunderstorms)" },
-      "Here and There Fish": { type: "Fish", info: "Fishing: Any biome open water during Morning (6-10 AM) / Evening (6-10 PM)" },
-      "Kingfish": { type: "Fish", info: "Fishing: Dazzle Beach (Blue Ripple at Night: 6 PM - 5 AM)" },
-      "Lancetfish": { type: "Fish", info: "Fishing: Forgotten Lands (Blue Ripple)" },
-      "Lobster": { type: "Seafood", info: "Fishing: Glade of Trust (Orange Ripple)" },
-      "Octopus": { type: "Seafood (DLC)", info: "Fishing: The Oasis, The Borderlands (Eternity Isle - Blue Ripple)" },
-      "Perch": { type: "Fish", info: "Fishing: Forest of Valor, Sunlit Plateau (White Ripple)" },
-      "Pike": { type: "Fish", info: "Fishing: Forest of Valor (Orange Ripple)" },
-      "Piranha": { type: "Fish (DLC)", info: "Fishing: The Lagoon (Eternity Isle - Orange Ripple)" },
-      "Prisma Shrimp": { type: "Seafood (DLC)", info: "Fishing: The Grove (Eternity Isle - Orange Ripple)" },
-      "Rainbow Trout": { type: "Fish", info: "Fishing: Peaceful Meadow, Forest of Valor (White Ripple)" },
-      "Robot Fish": { type: "Fish (DLC)", info: "Fishing: The Overlook, The Ruins (Eternity Isle - Orange Ripple)" },
-      "Salmon": { type: "Fish", info: "Fishing: Frosted Heights, Sunlit Plateau (White Ripple)" },
-      "Sand Fish": { type: "Fish (DLC)", info: "Fishing: The Plains, The Wastes (Eternity Isle - White Ripple)" },
-      "Sand Worm": { type: "Fish (DLC)", info: "Fishing: The Borderlands (Eternity Isle - Orange Ripple)" },
-      "Sea Bass": { type: "Fish", info: "Fishing: Dazzle Beach, Forest of Valor, Frosted Heights (White Ripple)" },
-      "Sea Snail": { type: "Seafood (DLC)", info: "Fishing: The Docks, The Overlook (Eternity Isle - White/Blue Ripple)" },
-      "Shad": { type: "Fish (DLC)", info: "Fishing: The Docks, The Courtyard (Eternity Isle - White Ripple)" },
-      "Shrimp": { type: "Seafood", info: "Fishing: Dazzle Beach (Blue Ripple)" },
-      "Sole": { type: "Fish", info: "Fishing: Forgotten Lands (White Ripple)" },
-      "Squid": { type: "Seafood", info: "Fishing: Glade of Trust, Forgotten Lands (Blue Ripple)" },
-      "Swordfish": { type: "Fish", info: "Fishing: Dazzle Beach (Orange Ripple)" },
-      "Tilapia": { type: "Fish", info: "Fishing: Sunlit Plateau, Frosted Heights (Blue Ripple)" },
-      "Tuna": { type: "Fish", info: "Fishing: Forgotten Lands, Glade of Trust (White Ripple)" },
-      "Walleye": { type: "Fish", info: "Fishing: Sunlit Plateau (Orange Ripple)" },
-      "White Sturgeon": { type: "Fish", info: "Fishing: Frosted Heights (Orange Ripple)" }
-    };
-
+    // 1. LIVE GOOGLE SHEETS DATA CONTAINERS (POPULATED ON LOAD - ZERO JSON)
     // =========================================================================
-    // 2. CHARACTER ROSTER IN ALPHABETICAL UNIVERSE ORDER
-    // =========================================================================
-    const characterList = [
-      // 1. Aladdin
-      { id: "aladdin", name: "Aladdin", universe: "Aladdin", img: "Aladdin.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 10, end: 12 }, { start: 18, end: 20 }], restaurantText: "10 AM - 12 PM & 6 PM - 8 PM", scrooge: [] },
-      { id: "jafar", name: "Jafar", universe: "Aladdin", img: "Jafar.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 19, end: 21 }], restaurantText: "12 PM - 2 PM & 7 PM - 9 PM", scrooge: [] },
-      { id: "jasmine", name: "Jasmine", universe: "Aladdin", img: "Jasmine.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 19, end: 21 }], restaurantText: "11 AM - 1 PM & 7 PM - 9 PM", scrooge: [] },
-
-      // 2. Alice in Wonderland
-      { id: "alice", name: "Alice", universe: "Alice in Wonderland", img: "Alice.png", sleep: { start: 21, end: 1, text: "9 PM - 1 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 15, end: 17 }], restaurantText: "7 AM - 9 AM & 3 PM - 5 PM", scrooge: [] },
-      { id: "cheshire", name: "Cheshire Cat", universe: "Alice in Wonderland", img: "Cheshire_Cat.png", sleep: { start: 4, end: 8, text: "4 AM - 8 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 20, end: 22 }], restaurantText: "11 AM - 1 PM & 8 PM - 10 PM", scrooge: [] },
-
-      // 3. Beauty and the Beast
-      { id: "belle", name: "Belle", universe: "Beauty and the Beast", img: "Belle.png", sleep: { start: 5, end: 9, text: "5 AM - 9 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 19, end: 21 }], restaurantText: "11 AM - 1 PM & 7 PM - 9 PM", scrooge: [] },
-      { id: "cogsworth", name: "Cogsworth", universe: "Beauty and the Beast", img: "Cogsworth.png", sleep: { start: 23, end: 3, text: "11 PM - 3 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 13, end: 15 }], restaurantText: "7 AM - 9 AM & 1 PM - 3 PM", scrooge: [] },
-      { id: "gaston", name: "Gaston", universe: "Beauty and the Beast", img: "Gaston.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [{ start: 10, end: 12 }, { start: 18, end: 20 }], restaurantText: "10 AM - 12 PM & 6 PM - 8 PM", scrooge: [] },
-      { id: "lumiere", name: "Lumiere", universe: "Beauty and the Beast", img: "Lumiere.png", sleep: { start: 4, end: 8, text: "4 AM - 8 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 18, end: 20 }], restaurantText: "8 AM - 10 AM & 6 PM - 8 PM", scrooge: [] },
-      { id: "beast", name: "The Beast", universe: "Beauty and the Beast", img: "The_Beast.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 18, end: 20 }], restaurantText: "12 PM - 2 PM & 6 PM - 8 PM", scrooge: [] },
-
-      // 4. Brave
-      { id: "merida", name: "Merida", universe: "Brave", img: "Merida.png", sleep: { start: 23, end: 3, text: "11 PM - 3 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 17, end: 19 }], restaurantText: "9 AM - 11 AM & 5 PM - 7 PM", scrooge: [] },
-
-      // 5. Cinderella
-      { id: "cinderella", name: "Cinderella", universe: "Cinderella", img: "Cinderella.png", sleep: { start: 23, end: 3, text: "11 PM - 3 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-      { id: "fairygodmother", name: "Fairy Godmother", universe: "Cinderella", img: "The_Fairy_Godmother.png", sleep: { start: 18, end: 22, text: "6 PM - 10 PM" }, restaurant: [{ start: 22, end: 24 }, { start: 6, end: 8 }], restaurantText: "10 PM - 12 AM & 6 AM - 8 AM", scrooge: [] },
-
-      // 6. Disney Classic
-      { id: "oswald", name: "Oswald the Lucky Rabbit", universe: "Disney Classic", img: "Oswald.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 10, end: 12 }, { start: 18, end: 20 }], restaurantText: "10 AM - 12 PM & 6 PM - 8 PM", scrooge: [] },
-
-      // 7. Encanto
-      { id: "mirabel", name: "Mirabel", universe: "Encanto", img: "Mirabel.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 15, end: 17 }], restaurantText: "7 AM - 9 AM & 3 PM - 5 PM", scrooge: [] },
-
-      // 8. Frozen
-      { id: "anna", name: "Anna", universe: "Frozen", img: "Anna.png", sleep: { start: 4, end: 8, text: "4 AM - 8 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 20, end: 22 }], restaurantText: "8 AM - 10 AM & 8 PM - 10 PM", scrooge: [] },
-      { id: "elsa", name: "Elsa", universe: "Frozen", img: "Elsa.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [{ start: 10, end: 12 }, { start: 21, end: 23 }], restaurantText: "10 AM - 12 PM & 9 PM - 11 PM", scrooge: [] },
-      { id: "kristoff", name: "Kristoff", universe: "Frozen", img: "Kristoff.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 2, end: 4 }, { start: 12, end: 14 }], restaurantText: "2 AM - 4 AM & 12 PM - 2 PM", scrooge: [] },
-      { id: "olaf", name: "Olaf", universe: "Frozen", img: "Olaf.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 19, end: 21 }], restaurantText: "11 AM - 1 PM & 7 PM - 9 PM", scrooge: [] },
-
-      // 9. Hercules
-      { id: "hades", name: "Hades", universe: "Hercules", img: "Hades.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [{ start: 13, end: 15 }, { start: 20, end: 22 }], restaurantText: "1 PM - 3 PM & 8 PM - 10 PM", scrooge: [] },
-      { id: "hercules", name: "Hercules", universe: "Hercules", img: "Hercules.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 18, end: 20 }], restaurantText: "11 AM - 1 PM & 6 PM - 8 PM", scrooge: [] },
-      { id: "phil", name: "Phil", universe: "Hercules", img: "Phil.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-
-      // 10. Inside Out
-      { id: "joy", name: "Joy", universe: "Inside Out", img: "Joy.png", sleep: { start: 23, end: 4, text: "11 PM - 4 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 17, end: 19 }], restaurantText: "9 AM - 11 AM & 5 PM - 7 PM", scrooge: [] },
-      { id: "sadness", name: "Sadness", universe: "Inside Out", img: "Sadness.png", sleep: { start: 1, end: 6, text: "1 AM - 6 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 18, end: 20 }], restaurantText: "11 AM - 1 PM & 6 PM - 8 PM", scrooge: [] },
-
-      // 11. Lady and the Tramp
-      { id: "lady", name: "Lady", universe: "Lady and the Tramp", img: "Lady.png", sleep: { start: 22, end: 3, text: "10 PM - 3 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 17, end: 19 }], restaurantText: "8 AM - 10 AM & 5 PM - 7 PM", scrooge: [] },
-      { id: "tramp", name: "Tramp", universe: "Lady and the Tramp", img: "Tramp.png", sleep: { start: 1, end: 6, text: "1 AM - 6 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 19, end: 21 }], restaurantText: "12 PM - 2 PM & 7 PM - 9 PM", scrooge: [] },
-
-      // 12. Lilo & Stitch
-      { id: "stitch", name: "Stitch", universe: "Lilo & Stitch", img: "Stitch.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 2, end: 4 }, { start: 14, end: 16 }], restaurantText: "2 AM - 4 AM & 2 PM - 4 PM", scrooge: [] },
-
-      // 13. Mickey & Friends
-      { id: "daisy", name: "Daisy Duck", universe: "Mickey & Friends", img: "Daisy.png", sleep: { start: 6, end: 10, text: "6 AM - 10 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 19, end: 21 }], restaurantText: "12 PM - 2 PM & 7 PM - 9 PM", scrooge: [] },
-      { id: "donald", name: "Donald Duck", universe: "Mickey & Friends", img: "Donald_Duck.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 11, end: 13 }], restaurantText: "11 AM - 1 PM", scrooge: [{ start: 13, end: 15 }], scroogeText: "1 PM - 3 PM" },
-      { id: "goofy", name: "Goofy", universe: "Mickey & Friends", img: "Goofy.png", sleep: { start: 5, end: 9, text: "5 AM - 9 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 17, end: 19 }], restaurantText: "12 PM - 2 PM & 5 PM - 7 PM", scrooge: [] },
-      { id: "mickey", name: "Mickey Mouse", universe: "Mickey & Friends", img: "Mickey_Mouse.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 21, end: 22 }], restaurantText: "9 PM - 10 PM", scrooge: [{ start: 14, end: 15 }], scroogeText: "2 PM - 3 PM" },
-      { id: "minnie", name: "Minnie Mouse", universe: "Mickey & Friends", img: "Minnie_Mouse.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 17, end: 19 }], restaurantText: "5 PM - 7 PM", scrooge: [{ start: 13, end: 15 }], scroogeText: "1 PM - 3 PM" },
-      { id: "scrooge", name: "Scrooge McDuck", universe: "Mickey & Friends", img: "Scrooge_McDuck.png", sleep: { start: -1, end: -1, text: "Never Sleeps (Always Awake)" }, restaurant: [], restaurantText: "At Store or Valley", scrooge: [{ start: 0, end: 24 }], customStatus: "💰 Working the counter at Scrooge's Store" },
-
-      // 14. Moana
-      { id: "maui", name: "Maui", universe: "Moana", img: "Maui.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 16, end: 18 }], restaurantText: "9 AM - 11 AM & 4 PM - 6 PM", scrooge: [] },
-      { id: "moana", name: "Moana", universe: "Moana", img: "Moana.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 14, end: 16 }], restaurantText: "7 AM - 9 AM & 2 PM - 4 PM", scrooge: [] },
-
-      // 15. Monsters, Inc.
-      { id: "sulley", name: "James P. Sullivan", universe: "Monsters, Inc.", img: "Sulley.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 17, end: 19 }], restaurantText: "9 AM - 11 AM & 5 PM - 7 PM", scrooge: [] },
-      { id: "mike", name: "Mike Wazowski", universe: "Monsters, Inc.", img: "Mike_Wazowski.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-
-      // 16. Mulan
-      { id: "mulan", name: "Mulan", universe: "Mulan", img: "Mulan.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 18, end: 20 }], restaurantText: "8 AM - 10 AM & 6 PM - 8 PM", scrooge: [] },
-      { id: "mushu", name: "Mushu", universe: "Mulan", img: "Mushu.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 17, end: 19 }], restaurantText: "7 AM - 9 AM & 5 PM - 7 PM", scrooge: [] },
-
-      // 17. One Hundred and One Dalmatians
-      { id: "cruella", name: "Cruella de Vil", universe: "One Hundred and One Dalmatians", img: "Cruella.png", sleep: { start: 3, end: 8, text: "3 AM - 8 AM" }, restaurant: [{ start: 13, end: 15 }, { start: 20, end: 22 }], restaurantText: "1 PM - 3 PM & 8 PM - 10 PM", scrooge: [] },
-
-      // 18. Peter Pan
-      { id: "peter_pan", name: "Peter Pan", universe: "Peter Pan", img: "Peter_Pan.png", sleep: { start: 23, end: 4, text: "11 PM - 4 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 15, end: 17 }], restaurantText: "8 AM - 10 AM & 3 PM - 5 PM", scrooge: [] },
-      { id: "tinkerbell", name: "Tinker Bell", universe: "Peter Pan", img: "Tinker_Bell.png", sleep: { start: 23, end: 3, text: "11 PM - 3 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 16, end: 18 }], restaurantText: "9 AM - 11 AM & 4 PM - 6 PM", scrooge: [] },
-
-      // 19. Pocahontas
-      { id: "pocahontas", name: "Pocahontas", universe: "Pocahontas", img: "Pocahontas.png", sleep: { start: 22, end: 3, text: "10 PM - 3 AM" }, restaurant: [{ start: 7, end: 9 }, { start: 16, end: 18 }], restaurantText: "7 AM - 9 AM & 4 PM - 6 PM", scrooge: [] },
-
-      // 20. Ratatouille
-      { id: "remy", name: "Remy", universe: "Ratatouille", img: "Remy.png", sleep: { start: 18, end: 22, text: "6 PM - 10 PM" }, restaurant: [{ start: 22, end: 18 }], restaurantText: "Cooking inside Chez Remy", scrooge: [], customStatus: "🍳 Cooking inside Chez Remy Restaurant" },
-
-      // 21. Sleeping Beauty
-      { id: "aurora", name: "Aurora", universe: "Sleeping Beauty", img: "Aurora.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-      { id: "maleficent", name: "Maleficent", universe: "Sleeping Beauty", img: "Maleficent.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 21, end: 23 }], restaurantText: "12 PM - 2 PM & 9 PM - 11 PM", scrooge: [] },
-
-      // 22. Snow White and the Seven Dwarfs
-      { id: "snow_white", name: "Snow White", universe: "Snow White and the Seven Dwarfs", img: "Snow_White.png", sleep: { start: 22, end: 3, text: "10 PM - 3 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 17, end: 19 }], restaurantText: "8 AM - 10 AM & 5 PM - 7 PM", scrooge: [] },
-
-      // 23. Tangled
-      { id: "flynn", name: "Flynn Rider", universe: "Tangled", img: "Flynn_Rider.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 19, end: 21 }], restaurantText: "12 PM - 2 PM & 7 PM - 9 PM", scrooge: [] },
-      { id: "gothel", name: "Mother Gothel", universe: "Tangled", img: "Mother_Gothel.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 17, end: 19 }], restaurantText: "9 AM - 11 AM & 5 PM - 7 PM", scrooge: [] },
-      { id: "rapunzel", name: "Rapunzel", universe: "Tangled", img: "Rapunzel.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-
-      // 24. The Forgotten
-      { id: "the_forgotten", name: "The Forgotten", universe: "The Forgotten", img: "The_Forgotten.png", isCustomizableName: true, sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 19, end: 21 }], restaurantText: "11 AM - 1 PM & 7 PM - 9 PM", scrooge: [] },
-
-      // 25. The Lion King
-      { id: "nala", name: "Nala", universe: "The Lion King", img: "Nala.png", sleep: { start: 18, end: 22, text: "6 PM - 10 PM" }, restaurant: [{ start: 8, end: 10 }, { start: 14, end: 16 }], restaurantText: "8 AM - 10 AM & 2 PM - 4 PM", scrooge: [] },
-      { id: "pumbaa", name: "Pumbaa", universe: "The Lion King", img: "Pumbaa.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 16, end: 18 }], restaurantText: "8 AM - 10 AM & 4 PM - 6 PM", scrooge: [] },
-      { id: "scar", name: "Scar", universe: "The Lion King", img: "Scar.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 20, end: 22 }], restaurantText: "11 AM - 1 PM & 8 PM - 10 PM", scrooge: [] },
-      { id: "simba", name: "Simba", universe: "The Lion King", img: "Simba.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 13, end: 15 }, { start: 19, end: 21 }], restaurantText: "1 PM - 3 PM & 7 PM - 9 PM", scrooge: [] },
-      { id: "timon", name: "Timon", universe: "The Lion King", img: "Timon.png", sleep: { start: 1, end: 5, text: "1 AM - 5 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 17, end: 19 }], restaurantText: "9 AM - 11 AM & 5 PM - 7 PM", scrooge: [] },
-
-      // 26. The Little Mermaid
-      { id: "ariel", name: "Ariel", universe: "The Little Mermaid", img: "Ariel.png", sleep: { start: 6, end: 10, text: "6 AM - 10 AM" }, restaurant: [{ start: 10, end: 12 }], restaurantText: "10 AM - 12 PM (Human Form)", scrooge: [] },
-      { id: "eric", name: "Prince Eric", universe: "The Little Mermaid", img: "Prince_Eric.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 17, end: 19 }], restaurantText: "11 AM - 1 PM & 5 PM - 7 PM", scrooge: [] },
-      { id: "ursula", name: "Ursula", universe: "The Little Mermaid", img: "Ursula.png", sleep: { start: 18, end: 22, text: "6 PM - 10 PM" }, restaurant: [], restaurantText: "Waterways / Valley", scrooge: [] },
-
-      // 27. The Nightmare Before Christmas
-      { id: "jack", name: "Jack Skellington", universe: "The Nightmare Before Christmas", img: "Jack_Skellington.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 13, end: 15 }, { start: 20, end: 22 }], restaurantText: "1 PM - 3 PM & 8 PM - 10 PM", scrooge: [] },
-      { id: "sally", name: "Sally", universe: "The Nightmare Before Christmas", img: "Sally.png", sleep: { start: 6, end: 10, text: "6 AM - 10 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 19, end: 21 }], restaurantText: "11 AM - 1 PM & 7 PM - 9 PM", scrooge: [] },
-
-      // 28. The Princess and the Frog
-      { id: "tiana", name: "Tiana", universe: "The Princess and the Frog", img: "Tiana.png", sleep: { start: 4, end: 8, text: "4 AM - 8 AM" }, restaurant: [{ start: 9, end: 12 }, { start: 17, end: 21 }], restaurantText: "9 AM - 12 PM & 5 PM - 9 PM", scrooge: [] },
-
-      // 29. The Sword in the Stone
-      { id: "merlin", name: "Merlin", universe: "The Sword in the Stone", img: "Merlin.png", sleep: { start: -1, end: -1, text: "Never Sleeps (Always Awake)" }, restaurant: [{ start: 7, end: 9 }, { start: 19, end: 21 }], restaurantText: "7 AM - 9 AM & 7 PM - 9 PM", scrooge: [{ start: 12, end: 14 }], scroogeText: "12 PM - 2 PM" },
-
-      // 30. Toy Story
-      { id: "buzz", name: "Buzz Lightyear", universe: "Toy Story", img: "Buzz_Lightyear.png", sleep: { start: 22, end: 2, text: "10 PM - 2 AM" }, restaurant: [{ start: 14, end: 16 }], restaurantText: "2 PM - 4 PM", scrooge: [{ start: 10, end: 12 }], scroogeText: "10 AM - 12 PM" },
-      { id: "woody", name: "Woody", universe: "Toy Story", img: "Woody.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 6, end: 8 }, { start: 12, end: 14 }], restaurantText: "6 AM - 8 AM & 12 PM - 2 PM", scrooge: [] },
-
-      // 31. WALL-E
-      { id: "eve", name: "EVE", universe: "WALL-E", img: "EVE.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [], restaurantText: "Does not dine", scrooge: [{ start: 9, end: 11 }], scroogeText: "9 AM - 11 AM" },
-      { id: "walle", name: "WALL-E", universe: "WALL-E", img: "WALL-E.png", sleep: { start: 3, end: 7, text: "3 AM - 7 AM" }, restaurant: [], restaurantText: "Does not dine", scrooge: [{ start: 8, end: 10 }], scroogeText: "8 AM - 10 AM" },
-
-      // 32. Winnie the Pooh
-      { id: "eeyore", name: "Eeyore", universe: "Winnie the Pooh", img: "Eeyore.png", sleep: { start: 22, end: 4, text: "10 PM - 4 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 18, end: 20 }], restaurantText: "11 AM - 1 PM & 6 PM - 8 PM", scrooge: [] },
-      { id: "piglet", name: "Piglet", universe: "Winnie the Pooh", img: "Piglet.png", sleep: { start: 21, end: 2, text: "9 PM - 2 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 15, end: 17 }], restaurantText: "8 AM - 10 AM & 3 PM - 5 PM", scrooge: [] },
-      { id: "tigger", name: "Tigger", universe: "Winnie the Pooh", img: "Tigger.png", sleep: { start: 1, end: 6, text: "1 AM - 6 AM" }, restaurant: [{ start: 9, end: 11 }, { start: 16, end: 18 }], restaurantText: "9 AM - 11 AM & 4 PM - 6 PM", scrooge: [] },
-      { id: "winnie_pooh", name: "Winnie the Pooh", universe: "Winnie the Pooh", img: "Winnie_the_Pooh.png", sleep: { start: 22, end: 3, text: "10 PM - 3 AM" }, restaurant: [{ start: 8, end: 10 }, { start: 14, end: 16 }], restaurantText: "8 AM - 10 AM & 2 PM - 4 PM", scrooge: [] },
-
-      // 33. Wreck-It Ralph
-      { id: "ralph", name: "Wreck-It Ralph", universe: "Wreck-It Ralph", img: "Ralph.png", sleep: { start: 2, end: 6, text: "2 AM - 6 AM" }, restaurant: [{ start: 12, end: 14 }, { start: 18, end: 20 }], restaurantText: "12 PM - 2 PM & 6 PM - 8 PM", scrooge: [] },
-      { id: "vanellope", name: "Vanellope", universe: "Wreck-It Ralph", img: "Vanellope.png", sleep: { start: 7, end: 11, text: "7 AM - 11 AM" }, restaurant: [{ start: 11, end: 13 }, { start: 17, end: 19 }], restaurantText: "11 AM - 1 PM & 5 PM - 7 PM", scrooge: [] }
-    ];
+    let itemDatabase = {};
+    let characterList = [];
+    let crittersList = [];
+    let horsesCatalog = [];
+    let companionsCatalog = [];
+    let stallsCatalog = [];
 
     const roles = ["Unassigned", "Gardening", "Mining", "Fishing", "Foraging", "Digging", "Timebending"];
 
-    // =========================================================================
-    // 3. MASTER CRITTERS WITH REQUIRED FEEDING THRESHOLDS & SCHEDULES
-    // =========================================================================
-    const crittersList = [
-      { id: "sq_classic", name: "Classic Squirrel", family: "Squirrel", biome: "Plaza", time: "All Week (All Day)", fav: "Peanut", liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it.", schedule: [{ days: [0,1,2,3,4,5,6], start: 0, end: 24 }] },
-      { id: "sq_black", name: "Black Squirrel", family: "Squirrel", biome: "Plaza", time: "Tue, Thu, Fri (All Day) & Sun 12 AM - 12 PM", fav: "Peanut", liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it.", schedule: [{ days: [2,4,5], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "sq_red", name: "Red Squirrel", family: "Squirrel", biome: "Plaza", time: "Mon, Wed, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Peanut", liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it.", schedule: [{ days: [1,3,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "sq_white", name: "White Squirrel", family: "Squirrel", biome: "Plaza", time: "Sunday ONLY (12 AM - 6 AM)", fav: "Peanut", liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it.", schedule: [{ days: [0], start: 0, end: 6 }] },
-      { id: "sq_gray", name: "Gray Squirrel", family: "Squirrel", biome: "Plaza", time: "Tue, Wed, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Peanut", liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it.", schedule: [{ days: [2,3,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "rb_classic", name: "Classic Rabbit", family: "Rabbit", biome: "Peaceful Meadow", time: "All Week (All Day)", fav: "Carrot", liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place.", schedule: [{ days: [0,1,2,3,4,5,6], start: 0, end: 24 }] },
-      { id: "rb_black", name: "Black Rabbit", family: "Rabbit", biome: "Peaceful Meadow", time: "Mon, Wed, Fri (All Day) & Sun 12 PM - 12 AM", fav: "Carrot", liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "rb_brown", name: "Brown Rabbit", family: "Rabbit", biome: "Peaceful Meadow", time: "Tue, Wed, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Carrot", liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place.", schedule: [{ days: [2,3,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "rb_calico", name: "Calico Rabbit", family: "Rabbit", biome: "Peaceful Meadow", time: "Thursday ONLY (8 AM - 2 PM)", fav: "Carrot", liked: "Lettuce, Any Vegetable", required: 3, method: "Play tag 3 times until it hops in place.", schedule: [{ days: [4], start: 8, end: 14 }] },
-      { id: "rb_white", name: "White Rabbit", family: "Rabbit", biome: "Peaceful Meadow", time: "Mon, Tue, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Carrot", liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place.", schedule: [{ days: [1,2,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "st_classic", name: "Classic Sea Turtle", family: "Sea Turtle", biome: "Dazzle Beach", time: "Mon, Thu, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Seaweed", liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out.", schedule: [{ days: [1,4,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "st_black", name: "Black Sea Turtle", family: "Sea Turtle", biome: "Dazzle Beach", time: "Monday ONLY (10 AM - 4 PM)", fav: "Seaweed", liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out.", schedule: [{ days: [1], start: 10, end: 16 }] },
-      { id: "st_brown", name: "Brown Sea Turtle", family: "Sea Turtle", biome: "Dazzle Beach", time: "Mon, Wed, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Seaweed", liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out.", schedule: [{ days: [1,3,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "st_purple", name: "Purple Sea Turtle", family: "Sea Turtle", biome: "Dazzle Beach", time: "Tue, Thu, Fri (All Day) & Sun 12 AM - 12 PM", fav: "Seaweed", liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out.", schedule: [{ days: [2,4,5], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "st_white", name: "White Sea Turtle", family: "Sea Turtle", biome: "Dazzle Beach", time: "Tue, Wed, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Seaweed", liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out.", schedule: [{ days: [2,3,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "cr_classic", name: "Classic Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Mon, Thu, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [1,4,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "cr_blue", name: "Blue Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Mon, Wed, Fri (All Day) & Sun 12 PM - 12 AM", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "cr_golden", name: "Golden Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Tue, Thu, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [2,4,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "cr_pink", name: "Pink Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Saturday ONLY (6 AM - 12 PM)", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [6], start: 6, end: 12 }] },
-      { id: "cr_red", name: "Red Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Mon, Wed, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [1,3,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "cr_white", name: "White Crocodile", family: "Crocodile", biome: "Glade of Trust", time: "Sunday ONLY (6 PM - 12 AM)", fav: "Lobster", liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low.", schedule: [{ days: [0], start: 18, end: 24 }] },
-      { id: "rc_classic", name: "Classic Raccoon", family: "Raccoon", biome: "Forest of Valor", time: "Mon, Thu, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Blueberry", liked: "Raspberry, Apple, Any Fruit", required: 2, method: "Freeze when it rears up; move when on all fours.", schedule: [{ days: [1,4,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "rc_black", name: "Black Raccoon", family: "Raccoon", biome: "Forest of Valor", time: "Tue, Wed, Fri (All Day) & Sun 12 AM - 12 PM", fav: "Blueberry", liked: "Raspberry, Apple, Any Fruit", required: 2, method: "Freeze when it rears up; move when on all fours.", schedule: [{ days: [2,3,5], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "rc_blue", name: "Blue Raccoon", family: "Raccoon", biome: "Forest of Valor", time: "Wednesday ONLY (4 PM - 10 PM)", fav: "Blueberry", liked: "Raspberry, Apple, Any Fruit", required: 3, method: "Freeze when it rears up; move when on all fours.", schedule: [{ days: [3], start: 16, end: 22 }] },
-      { id: "rc_red", name: "Red Raccoon", family: "Raccoon", biome: "Forest of Valor", time: "Mon, Wed, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Blueberry", liked: "Raspberry, Apple, Any Fruit", required: 2, method: "Freeze when it rears up; move when on all fours.", schedule: [{ days: [1,3,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "rc_white", name: "White Raccoon", family: "Raccoon", biome: "Forest of Valor", time: "Sunday ONLY (12 AM - 6 AM)", fav: "Blueberry", liked: "Raspberry, Apple, Any Fruit", required: 3, method: "Freeze when it rears up; move when on all fours.", schedule: [{ days: [0], start: 0, end: 6 }] },
-      { id: "sb_emerald", name: "Emerald Sunbird", family: "Sunbird", biome: "Sunlit Plateau", time: "Tue, Wed, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Green Passion Lily / Yellow Daisy", liked: "Any Flower", required: 2, method: "Chase after it quickly until prompt appears.", schedule: [{ days: [2,3,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "sb_golden", name: "Golden Sunbird", family: "Sunbird", biome: "Sunlit Plateau", time: "Tue, Thu, Fri (All Day) & Sun 12 PM - 12 AM", fav: "Sunflower / Orange Houseleek", liked: "Any Flower", required: 2, method: "Chase after it quickly until prompt appears.", schedule: [{ days: [2,4,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "sb_orchid", name: "Orchid Sunbird", family: "Sunbird", biome: "Sunlit Plateau", time: "Friday ONLY (9 AM - 3 PM)", fav: "Pink Hydrangea / Purple Bell Flower", liked: "Any Flower", required: 3, method: "Chase after it quickly until prompt appears.", schedule: [{ days: [5], start: 9, end: 15 }] },
-      { id: "sb_red", name: "Red Sunbird", family: "Sunbird", biome: "Sunlit Plateau", time: "Mon, Thu, Sat (All Day) & Sun 12 AM - 12 PM", fav: "Red Bromeliad / Red Passion Lily", liked: "Any Flower", required: 2, method: "Chase after it quickly until prompt appears.", schedule: [{ days: [1,4,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "sb_turquoise", name: "Turquoise Sunbird", family: "Sunbird", biome: "Sunlit Plateau", time: "Mon, Wed, Fri (All Day) & Sun 12 PM - 12 AM", fav: "Blue Marsh Milkweed / Pink Houseleek", liked: "Any Flower", required: 2, method: "Chase after it quickly until prompt appears.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "fx_classic", name: "Classic Fox", family: "Fox", biome: "Frosted Heights", time: "Mon, Wed, Fri (All Day) & Sun 12 PM - 12 AM", fav: "White Sturgeon", liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "fx_black", name: "Black Fox", family: "Fox", biome: "Frosted Heights", time: "Tue, Thu, Sat (All Day) & Sun 12 PM - 12 AM", fav: "White Sturgeon", liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down.", schedule: [{ days: [2,4,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "fx_blue", name: "Blue Fox", family: "Fox", biome: "Frosted Heights", time: "Mon, Wed, Fri (All Day) & Sun 12 AM - 12 PM", fav: "White Sturgeon", liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "fx_red", name: "Red Fox", family: "Fox", biome: "Frosted Heights", time: "Saturday ONLY (2 AM - 8 AM)", fav: "White Sturgeon", liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down.", schedule: [{ days: [6], start: 2, end: 8 }] },
-      { id: "fx_white", name: "White Fox", family: "Fox", biome: "Frosted Heights", time: "Mon, Wed, Sat (All Day) & Sun 12 AM - 12 PM", fav: "White Sturgeon", liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down.", schedule: [{ days: [1,3,6], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "rv_classic", name: "Classic Raven", family: "Raven", biome: "Forgotten Lands", time: "Mon, Thu, Sat (All Day) & Sun 12 PM - 12 AM", fav: "Any 5-Star Meal (e.g. Bouillabaisse)", liked: "Any 3-Star or 4-Star Meal", required: 2, method: "Stand close and wait while it circles overhead.", schedule: [{ days: [1,4,6], start: 0, end: 24 }, { days: [0], start: 12, end: 24 }] },
-      { id: "rv_blue", name: "Blue Raven", family: "Raven", biome: "Forgotten Lands", time: "Tue, Thu, Fri (All Day) & Sun 12 AM - 12 PM", fav: "Any 5-Star Meal (e.g. Arendellian Pickled Herring)", liked: "Any 3-Star or 4-Star Meal", required: 2, method: "Stand close and wait while it circles overhead.", schedule: [{ days: [2,4,5], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "rv_brown", name: "Brown Raven", family: "Raven", biome: "Forgotten Lands", time: "Tuesday ONLY (6 PM - 12 AM)", fav: "Any 5-Star Meal (e.g. Ratatouille)", liked: "Any 3-Star or 4-Star Meal", required: 3, method: "Stand close and wait while it circles overhead.", schedule: [{ days: [2], start: 18, end: 24 }] },
-      { id: "rv_red", name: "Red Raven", family: "Raven", biome: "Forgotten Lands", time: "Mon, Wed, Fri (All Day) & Sun 12 AM - 12 PM", fav: "Any 5-Star Meal (e.g. Lobster Roll)", liked: "Any 3-Star or 4-Star Meal", required: 2, method: "Stand close and wait while it circles overhead.", schedule: [{ days: [1,3,5], start: 0, end: 24 }, { days: [0], start: 0, end: 12 }] },
-      { id: "rv_white", name: "White Raven", family: "Raven", biome: "Forgotten Lands", time: "Sunday ONLY (2 PM - 8 PM)", fav: "Any 5-Star Meal (e.g. Wedding Cake)", liked: "Any 3-Star or 4-Star Meal", required: 3, method: "Stand close and wait while it circles overhead.", schedule: [{ days: [0], start: 14, end: 20 }] },
-      { id: "cp_classic", name: "Classic Capybara", family: "Capybara", biome: "The Grasslands (DLC)", time: "All Week (All Day)", fav: "Cabbage", liked: "Bamboo, Cinnamon", required: 2, method: "Walk straight up to it.", schedule: [{ days: [0,1,2,3,4,5,6], start: 0, end: 24 }] },
-      { id: "cp_blue", name: "Blue Striped Capybara", family: "Capybara", biome: "The Promenade (DLC)", time: "Saturday ONLY (12 PM - 6 PM)", fav: "Cabbage", liked: "Bamboo, Cinnamon", required: 3, method: "Walk straight up to it.", schedule: [{ days: [6], start: 12, end: 18 }] },
-      { id: "mk_classic", name: "Classic Monkey", family: "Monkey", biome: "The Docks (DLC)", time: "All Week (All Day)", fav: "5-Star Dessert (e.g. Banana Split)", liked: "Banana, 3-4 Star Desserts", required: 3, method: "Play tag 3 times.", schedule: [{ days: [0,1,2,3,4,5,6], start: 0, end: 24 }] },
-      { id: "cb_classic", name: "Classic Cobra", family: "Cobra", biome: "The Plains (DLC)", time: "All Week (All Day)", fav: "Egg", liked: "Scorpion, Sand Worm", required: 3, method: "Freeze when head stands upright.", schedule: [{ days: [0,1,2,3,4,5,6], start: 0, end: 24 }] }
-    ];
+    const CHARACTER_META = {
+      "Aladdin": { id: "aladdin", universe: "Aladdin", img: "Aladdin.png" },
+      "Jafar": { id: "jafar", universe: "Aladdin", img: "Jafar.png" },
+      "Jasmine": { id: "jasmine", universe: "Aladdin", img: "Jasmine.png" },
+      "Alice": { id: "alice", universe: "Alice in Wonderland", img: "Alice.png" },
+      "Cheshire Cat": { id: "cheshire", universe: "Alice in Wonderland", img: "Cheshire_Cat.png" },
+      "Belle": { id: "belle", universe: "Beauty and the Beast", img: "Belle.png" },
+      "Cogsworth": { id: "cogsworth", universe: "Beauty and the Beast", img: "Cogsworth.png" },
+      "Gaston": { id: "gaston", universe: "Beauty and the Beast", img: "Gaston.png" },
+      "Lumiere": { id: "lumiere", universe: "Beauty and the Beast", img: "Lumiere.png" },
+      "The Beast": { id: "beast", universe: "Beauty and the Beast", img: "The_Beast.png" },
+      "Merida": { id: "merida", universe: "Brave", img: "Merida.png" },
+      "Cinderella": { id: "cinderella", universe: "Cinderella", img: "Cinderella.png" },
+      "Fairy Godmother": { id: "fairygodmother", universe: "Cinderella", img: "The_Fairy_Godmother.png" },
+      "Oswald the Lucky Rabbit": { id: "oswald", universe: "Disney Classic", img: "Oswald.png" },
+      "Oswald": { id: "oswald", universe: "Disney Classic", img: "Oswald.png" },
+      "Mirabel": { id: "mirabel", universe: "Encanto", img: "Mirabel.png" },
+      "Anna": { id: "anna", universe: "Frozen", img: "Anna.png" },
+      "Elsa": { id: "elsa", universe: "Frozen", img: "Elsa.png" },
+      "Kristoff": { id: "kristoff", universe: "Frozen", img: "Kristoff.png" },
+      "Olaf": { id: "olaf", universe: "Frozen", img: "Olaf.png" },
+      "Hades": { id: "hades", universe: "Hercules", img: "Hades.png" },
+      "Hercules": { id: "hercules", universe: "Hercules", img: "Hercules.png" },
+      "Phil": { id: "phil", universe: "Hercules", img: "Phil.png" },
+      "Joy": { id: "joy", universe: "Inside Out", img: "Joy.png" },
+      "Sadness": { id: "sadness", universe: "Inside Out", img: "Sadness.png" },
+      "Lady": { id: "lady", universe: "Lady and the Tramp", img: "Lady.png" },
+      "Tramp": { id: "tramp", universe: "Lady and the Tramp", img: "Tramp.png" },
+      "Stitch": { id: "stitch", universe: "Lilo & Stitch", img: "Stitch.png" },
+      "Daisy Duck": { id: "daisy", universe: "Mickey & Friends", img: "Daisy.png" },
+      "Donald Duck": { id: "donald", universe: "Mickey & Friends", img: "Donald_Duck.png" },
+      "Goofy": { id: "goofy", universe: "Mickey & Friends", img: "Goofy.png" },
+      "Mickey Mouse": { id: "mickey", universe: "Mickey & Friends", img: "Mickey_Mouse.png" },
+      "Minnie Mouse": { id: "minnie", universe: "Mickey & Friends", img: "Minnie_Mouse.png" },
+      "Scrooge McDuck": { id: "scrooge", universe: "Mickey & Friends", img: "Scrooge_McDuck.png" },
+      "Maui": { id: "maui", universe: "Moana", img: "Maui.png" },
+      "Moana": { id: "moana", universe: "Moana", img: "Moana.png" },
+      "James P. Sullivan": { id: "sulley", universe: "Monsters, Inc.", img: "Sulley.png" },
+      "Sulley": { id: "sulley", universe: "Monsters, Inc.", img: "Sulley.png" },
+      "Mike Wazowski": { id: "mike", universe: "Monsters, Inc.", img: "Mike_Wazowski.png" },
+      "Mulan": { id: "mulan", universe: "Mulan", img: "Mulan.png" },
+      "Mushu": { id: "mushu", universe: "Mulan", img: "Mushu.png" },
+      "Cruella de Vil": { id: "cruella", universe: "One Hundred and One Dalmatians", img: "Cruella.png" },
+      "Oogie Boogie": { id: "oogie_boogie", universe: "The Nightmare Before Christmas", img: "Oogie_Boogie.png" },
+      "Peter Pan": { id: "peter_pan", universe: "Peter Pan", img: "Peter_Pan.png" },
+      "Tinker Bell": { id: "tinkerbell", universe: "Peter Pan", img: "Tinker_Bell.png" },
+      "Pocahontas": { id: "pocahontas", universe: "Pocahontas", img: "Pocahontas.png" },
+      "Remy": { id: "remy", universe: "Ratatouille", img: "Remy.png" },
+      "Aurora": { id: "aurora", universe: "Sleeping Beauty", img: "Aurora.png" },
+      "Maleficent": { id: "maleficent", universe: "Sleeping Beauty", img: "Maleficent.png" },
+      "Snow White": { id: "snow_white", universe: "Snow White and the Seven Dwarfs", img: "Snow_White.png" },
+      "Flynn Rider": { id: "flynn", universe: "Tangled", img: "Flynn_Rider.png" },
+      "Mother Gothel": { id: "gothel", universe: "Tangled", img: "Mother_Gothel.png" },
+      "Rapunzel": { id: "rapunzel", universe: "Tangled", img: "Rapunzel.png" },
+      "The Forgotten": { id: "the_forgotten", universe: "The Forgotten", img: "The_Forgotten.png", isCustomizableName: true },
+      "Nala": { id: "nala", universe: "The Lion King", img: "Nala.png" },
+      "Pumbaa": { id: "pumbaa", universe: "The Lion King", img: "Pumbaa.png" },
+      "Scar": { id: "scar", universe: "The Lion King", img: "Scar.png" },
+      "Simba": { id: "simba", universe: "The Lion King", img: "Simba.png" },
+      "Timon": { id: "timon", universe: "The Lion King", img: "Timon.png" },
+      "Ariel": { id: "ariel", universe: "The Little Mermaid", img: "Ariel.png" },
+      "Prince Eric": { id: "eric", universe: "The Little Mermaid", img: "Prince_Eric.png" },
+      "Ursula": { id: "ursula", universe: "The Little Mermaid", img: "Ursula.png" },
+      "Jack Skellington": { id: "jack", universe: "The Nightmare Before Christmas", img: "Jack_Skellington.png" },
+      "Sally": { id: "sally", universe: "The Nightmare Before Christmas", img: "Sally.png" },
+      "Tiana": { id: "tiana", universe: "The Princess and the Frog", img: "Tiana.png" },
+      "Merlin": { id: "merlin", universe: "The Sword in the Stone", img: "Merlin.png" },
+      "Buzz Lightyear": { id: "buzz", universe: "Toy Story", img: "Buzz_Lightyear.png" },
+      "Woody": { id: "woody", universe: "Toy Story", img: "Woody.png" },
+      "EVE": { id: "eve", universe: "WALL-E", img: "EVE.png" },
+      "WALL-E": { id: "walle", universe: "WALL-E", img: "WALL-E.png" },
+      "Eeyore": { id: "eeyore", universe: "Winnie the Pooh", img: "Eeyore.png" },
+      "Piglet": { id: "piglet", universe: "Winnie the Pooh", img: "Piglet.png" },
+      "Tigger": { id: "tigger", universe: "Winnie the Pooh", img: "Tigger.png" },
+      "Winnie the Pooh": { id: "winnie_pooh", universe: "Winnie the Pooh", img: "Winnie_the_Pooh.png" },
+      "Wreck-It Ralph": { id: "ralph", universe: "Wreck-It Ralph", img: "Ralph.png" },
+      "Vanellope": { id: "vanellope", universe: "Wreck-It Ralph", img: "Vanellope.png" }
+    };
 
-    // =========================================================================
-    // 4. HORSES & MOUNTS CATALOG (WISHBLOSSOM RANCH)
-    // =========================================================================
-    const horsesCatalog = [
-      { id: "maximus", name: "Maximus", universe: "Tangled", img: "Maximus.png", fav: "Golden Apple", bondMax: 10, trait: "Speed Boost", method: "Feed Golden Apples & daily brush grooming." },
-      { id: "pegasus", name: "Pegasus", universe: "Hercules", img: "Pegasus.png", fav: "Cloud Berry", bondMax: 10, trait: "High Jump", method: "Feed Cloud Berries & training exercises." },
-      { id: "khan", name: "Khan", universe: "Mulan", img: "Khan.png", fav: "Crunchy Carrot", bondMax: 10, trait: "Endurance", method: "Daily meadow sprints & Crunchy Carrots." },
-      { id: "philippe", name: "Philippe", universe: "Beauty and the Beast", img: "Philippe.png", fav: "Sugar Cube", bondMax: 10, trait: "Gentle Trot", method: "Feed Sugar Cubes & gentle forest trail walks." },
-      { id: "angus", name: "Angus", universe: "Brave", img: "Angus.png", fav: "Highland Oat", bondMax: 10, trait: "Strength", method: "Groom thick mane & feed Highland Oats." },
-      { id: "samson", name: "Samson", universe: "Sleeping Beauty", img: "Samson.png", fav: "Wild Carrot", bondMax: 10, trait: "Swift Gallop", method: "Feed Wild Carrots & brush coat." },
-      { id: "major", name: "Major", universe: "Cinderella", img: "Major.png", fav: "Sweet Pumpkin Slice", bondMax: 10, trait: "Grace", method: "Groom for royal promenade & sweet snacks." },
-      { id: "bullseye", name: "Bullseye", universe: "Toy Story", img: "Bullseye.png", fav: "Peanut Treat", bondMax: 10, trait: "Playful Sprint", method: "Play tag & reward with Peanut Treats." },
-      { id: "sitron", name: "Sitron", universe: "Frozen", img: "Sitron.png", fav: "Glacial Berry", bondMax: 10, trait: "Frost Walk", method: "Feed Glacial Berries & snow training." },
-      { id: "sven", name: "Sven", universe: "Frozen", img: "Sven.png", fav: "Crisp Carrot", bondMax: 10, trait: "All-Terrain", method: "Reward with freshly picked Carrots." }
-    ];
+    const KNOWN_MOUNTS = new Set([
+      "Maximus", "Pegasus", "Khan", "Philippe", "Angus", "Samson", "Major", "Bullseye", "Sitron", "Sven"
+    ]);
 
-    // =========================================================================
-    // 5. COMPANIONS CATALOG
-    // =========================================================================
-    const companionsCatalog = [
-      { id: "pua", name: "Pua", origin: "Moana Questline", img: "Pua.png", type: "Quest Unlock", unlocked: false },
-      { id: "heihei", name: "Heihei", origin: "Premium Shop / Bundle", img: "Heihei.png", type: "Premium", unlocked: false },
-      { id: "zero_fox", name: "Zero Fox", origin: "Halloween Star Path", img: "Zero_Fox.png", type: "Star Path", unlocked: false },
-      { id: "rainbow_fox", name: "Rainbow Fox", origin: "Secret Potato Quest", img: "Rainbow_Fox.png", type: "Secret Quest", unlocked: false },
-      { id: "choco_crocodile", name: "Choco Crocodile", origin: "Early Access Reward", img: "Choco_Crocodile.png", type: "Event Reward", unlocked: false },
-      { id: "incredisquirrel", name: "IncrediSquirrel", origin: "Pixar Star Path", img: "IncrediSquirrel.png", type: "Star Path", unlocked: false },
-      { id: "scary_squirrel", name: "Scary Squirrel", origin: "Villains Star Path", img: "Scary_Squirrel.png", type: "Star Path", unlocked: false },
-      { id: "regal_fox", name: "Regal Fox", origin: "Founders Pack Bonus", img: "Regal_Fox.png", type: "Special Pack", unlocked: false },
-      { id: "fiery_raven", name: "Fiery Raven", origin: "Elemental Star Path", img: "Fiery_Raven.png", type: "Star Path", unlocked: false },
-      { id: "flowery_capybara", name: "Flowery Capybara", origin: "Eternity Isle Edition Bonus", img: "Flowery_Capybara.png", type: "DLC Bonus", unlocked: false }
-    ];
+    const CRITTER_APPROACH_BY_FAMILY = {
+      "Squirrel": { liked: "Apple, Any Fruit/Nut", required: 2, method: "Walk straight up to it." },
+      "Rabbit": { liked: "Lettuce, Any Vegetable", required: 2, method: "Play tag 3 times until it hops in place." },
+      "Sea Turtle": { liked: "Clam, Scallop, Oyster", required: 3, method: "Stand still while it hides in shell until it peeks out." },
+      "Crocodile": { liked: "Squid, Herring, Any Fish", required: 3, method: "Red light, green light! Move only when head is low." },
+      "Raccoon": { liked: "Raspberry, Apple, Any Fruit", required: 2, method: "Freeze when it rears up; move when on all fours." },
+      "Sunbird": { liked: "Any Flower", required: 2, method: "Chase after it quickly until prompt appears." },
+      "Fox": { liked: "Salmon, Crab, Any Fish", required: 3, method: "Play tag 3 times until it sits down." },
+      "Raven": { liked: "Any 3-Star or 4-Star Meal", required: 2, method: "Stand close and wait while it circles overhead." },
+      "Capybara": { liked: "Bamboo, Cinnamon", required: 2, method: "Walk straight up to it." },
+      "Monkey": { liked: "Banana, 3-4 Star Desserts", required: 3, method: "Play tag 3 times." },
+      "Cobra": { liked: "Scorpion, Sand Worm", required: 3, method: "Freeze when head stands upright." },
+      "Owl": { liked: "Barley, Oats", required: 2, method: "Walk straight up to it." },
+      "Baby Dragon": { liked: "Pure Ice, Magma, Opal", required: 3, method: "Stand still while it curls up until it uncurls." },
+      "Pegasus": { liked: "Any 3-Star or 4-Star Vegetarian Meal", required: 3, method: "Chase after it until it stops." },
+      "Goose": { liked: "Any Grain or Fruit", required: 2, method: "Walk up calmly." },
+      "Axolotl": { liked: "Any Fish or Seafood", required: 2, method: "Stand still while it hides until it peeks out." }
+    };
 
-    // =========================================================================
-    // 6. GOOFY'S STALLS MASTER CATALOG
-    // =========================================================================
-    const stallsCatalog = [
-      {
-        biome: "Peaceful Meadow",
-        region: "Dreamlight Valley",
-        unlockCost: "Free (Intro Quest)",
-        upgrade1: "500 Coins",
-        upgrade2: "1,000 Coins",
-        items: [
-          { name: "Lettuce Seed", cost: "3 Coins", type: "Seed", growTime: "3 mins" },
-          { name: "Wheat Seed", cost: "1 Coin", type: "Seed", growTime: "1 min" },
-          { name: "Carrot Seed", cost: "10 Coins", type: "Seed", growTime: "15 mins" },
-          { name: "Lettuce", cost: "12 Coins (Sell: 8)", type: "Crop" },
-          { name: "Wheat", cost: "3 Coins (Sell: 2)", type: "Crop" },
-          { name: "Carrot", cost: "65 Coins (Sell: 44)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Dazzle Beach",
-        region: "Dreamlight Valley",
-        unlockCost: "1,000 Coins",
-        upgrade1: "2,000 Coins",
-        upgrade2: "3,000 Coins",
-        items: [
-          { name: "Sugarcane Seed", cost: "5 Coins", type: "Seed", growTime: "7 mins" },
-          { name: "Tomato Seed", cost: "8 Coins", type: "Seed", growTime: "25 mins" },
-          { name: "Corn Seed", cost: "15 Coins", type: "Seed", growTime: "15 mins" },
-          { name: "Sugarcane", cost: "29 Coins (Sell: 19)", type: "Crop" },
-          { name: "Tomato", cost: "33 Coins (Sell: 22)", type: "Crop" },
-          { name: "Corn", cost: "24 Coins (Sell: 16)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Forest of Valor",
-        region: "Dreamlight Valley",
-        unlockCost: "1,500 Coins",
-        upgrade1: "2,500 Coins",
-        upgrade2: "3,500 Coins",
-        items: [
-          { name: "Bell Pepper Seed", cost: "12 Coins", type: "Seed", growTime: "15 mins" },
-          { name: "Canola Seed", cost: "25 Coins", type: "Seed", growTime: "35 mins" },
-          { name: "Onion Seed", cost: "50 Coins", type: "Seed", growTime: "1 hr 15 mins" },
-          { name: "Bell Pepper", cost: "50 Coins (Sell: 33)", type: "Crop" },
-          { name: "Canola", cost: "164 Coins (Sell: 109)", type: "Crop" },
-          { name: "Onion", cost: "255 Coins (Sell: 170)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Glade of Trust",
-        region: "Dreamlight Valley",
-        unlockCost: "2,000 Coins",
-        upgrade1: "5,000 Coins",
-        upgrade2: "10,000 Coins",
-        items: [
-          { name: "Rice Seed", cost: "35 Coins", type: "Seed", growTime: "50 mins" },
-          { name: "Spinach Seed", cost: "45 Coins", type: "Seed", growTime: "1 hr" },
-          { name: "Okra Seed", cost: "135 Coins", type: "Seed", growTime: "2 hrs" },
-          { name: "Rice", cost: "92 Coins (Sell: 61)", type: "Crop" },
-          { name: "Spinach", cost: "62 Coins (Sell: 41)", type: "Crop" },
-          { name: "Okra", cost: "170 Coins (Sell: 114)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Sunlit Plateau",
-        region: "Dreamlight Valley",
-        unlockCost: "3,000 Coins",
-        upgrade1: "7,500 Coins",
-        upgrade2: "15,000 Coins",
-        items: [
-          { name: "Chili Pepper Seed", cost: "20 Coins", type: "Seed", growTime: "45 mins" },
-          { name: "Cotton Seed", cost: "42 Coins", type: "Seed", growTime: "25 mins" },
-          { name: "Zucchini Seed", cost: "30 Coins", type: "Seed", growTime: "40 mins" },
-          { name: "Soya Seed", cost: "60 Coins", type: "Seed", growTime: "1 hr 30 mins" },
-          { name: "Chili Pepper", cost: "117 Coins (Sell: 78)", type: "Crop" },
-          { name: "Cotton", cost: "53 Coins (Sell: 35)", type: "Crop" },
-          { name: "Zucchini", cost: "78 Coins (Sell: 52)", type: "Crop" },
-          { name: "Soya", cost: "104 Coins (Sell: 69)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Frosted Heights",
-        region: "Dreamlight Valley",
-        unlockCost: "4,000 Coins",
-        upgrade1: "10,000 Coins",
-        upgrade2: "20,000 Coins",
-        items: [
-          { name: "Cucumber Seed", cost: "40 Coins", type: "Seed", growTime: "1 hr 15 mins" },
-          { name: "Eggplant Seed", cost: "95 Coins", type: "Seed", growTime: "3 hrs" },
-          { name: "Asparagus Seed", cost: "150 Coins", type: "Seed", growTime: "2 hrs 15 mins" },
-          { name: "Cucumber", cost: "239 Coins (Sell: 159)", type: "Crop" },
-          { name: "Eggplant", cost: "462 Coins (Sell: 308)", type: "Crop" },
-          { name: "Asparagus", cost: "399 Coins (Sell: 266)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "Forgotten Lands",
-        region: "Dreamlight Valley",
-        unlockCost: "5,000 Coins",
-        upgrade1: "12,500 Coins",
-        upgrade2: "25,000 Coins",
-        items: [
-          { name: "Pumpkin Seed", cost: "275 Coins", type: "Seed", growTime: "4 hrs" },
-          { name: "Potato Seed", cost: "55 Coins", type: "Seed", growTime: "35 mins" },
-          { name: "Leek Seed", cost: "120 Coins", type: "Seed", growTime: "2 hrs" },
-          { name: "Pumpkin", cost: "996 Coins (Sell: 664)", type: "Crop" },
-          { name: "Potato", cost: "189 Coins (Sell: 126)", type: "Crop" },
-          { name: "Leek", cost: "464 Coins (Sell: 309)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "The Docks (Ancient's Landing)",
-        region: "Eternity Isle (DLC)",
-        unlockCost: "2,000 Coins",
-        upgrade1: "5,000 Coins",
-        upgrade2: "10,000 Coins",
-        items: [
-          { name: "Celery Seed", cost: "20 Coins", type: "Seed", growTime: "10 mins" },
-          { name: "Celery", cost: "98 Coins (Sell: 65)", type: "Crop" },
-          { name: "Cumin", cost: "35 Coins (Sell: 23)", type: "Spice" }
-        ]
-      },
-      {
-        biome: "The Plains (Glittering Dunes)",
-        region: "Eternity Isle (DLC)",
-        unlockCost: "4,000 Coins",
-        upgrade1: "8,000 Coins",
-        upgrade2: "16,000 Coins",
-        items: [
-          { name: "Yam Seed", cost: "15 Coins", type: "Seed", growTime: "15 mins" },
-          { name: "Beans Seed", cost: "45 Coins", type: "Seed", growTime: "1 hr" },
-          { name: "Flute Root Seed", cost: "70 Coins", type: "Seed", growTime: "1 hr 15 mins" },
-          { name: "Melon Seed", cost: "40 Coins", type: "Seed", growTime: "1 hr" },
-          { name: "Yam", cost: "75 Coins (Sell: 50)", type: "Crop" },
-          { name: "Beans", cost: "120 Coins (Sell: 80)", type: "Crop" }
-        ]
-      },
-      {
-        biome: "The Wild Tangle",
-        region: "Eternity Isle (DLC)",
-        unlockCost: "4,000 Coins",
-        upgrade1: "8,000 Coins",
-        upgrade2: "16,000 Coins",
-        items: [
-          { name: "Bamboo Seed", cost: "30 Coins", type: "Seed", growTime: "8 mins" },
-          { name: "Broccoli Seed", cost: "60 Coins", type: "Seed", growTime: "40 mins" },
-          { name: "Ruby Lentil Seed", cost: "110 Coins", type: "Seed", growTime: "2 hrs" },
-          { name: "Cabbage Seed", cost: "100 Coins", type: "Seed", growTime: "1 hr" },
-          { name: "Turnip Seed", cost: "150 Coins", type: "Seed", growTime: "4 hrs" },
-          { name: "Pineapple Seed", cost: "200 Coins", type: "Seed", growTime: "3 hrs" }
-        ]
-      }
-    ];
-
-    // =========================================================================
-    // 7. OLAF'S GRAND EXHIBITION (MUSEUM ROOMS & PIECES)
-    // =========================================================================
     const museumRooms = [
       {
         id: "room_peaceful_meadow",
         biome: "Peaceful Meadow",
         sections: [
-          {
-            title: "🌸 Diorama Display (Flowers & Gems)",
-            items: ["Purple Rising Penstemon", "Green Rising Penstemon", "Yellow Daisy", "Red Daisy", "White Daisy", "Garnet", "Shiny Garnet", "Peridot", "Shiny Peridot", "Onyx", "Softwood", "Stone"]
-          },
-          {
-            title: "🥕 Habitat Display (Crops & Food)",
-            items: ["Carrot", "Wheat", "Lettuce", "Apple", "Raspberry", "Basil", "Classic Rabbit", "Black Rabbit", "Brown Rabbit"]
-          },
-          {
-            title: "🐟 Aquarium Display (Fishes)",
-            items: ["Bass", "Bream", "Catfish", "Rainbow Trout"]
-          }
+          { title: "🌸 Diorama Display (Flowers & Gems)", items: ["Purple Rising Penstemon", "Green Rising Penstemon", "Yellow Daisy", "Red Daisy", "White Daisy", "Garnet", "Shiny Garnet", "Peridot", "Shiny Peridot", "Onyx", "Softwood", "Stone"] },
+          { title: "🥕 Habitat Display (Crops & Food)", items: ["Carrot", "Wheat", "Lettuce", "Apple", "Raspberry", "Basil", "Classic Rabbit", "Black Rabbit", "Brown Rabbit"] },
+          { title: "🐟 Aquarium Display (Fishes)", items: ["Bass", "Bream", "Catfish", "Rainbow Trout"] }
         ]
       },
       {
         id: "room_dazzle_beach",
         biome: "Dazzle Beach",
         sections: [
-          {
-            title: "🌸 Diorama Display (Flowers & Gems)",
-            items: ["Blue Falling Hydrangea", "Pink Hydrangea", "Purple Falling Hydrangea", "Red Falling Hydrangea", "White & Pink Falling Hydrangea", "Sunflower", "Aquamarine", "Shiny Aquamarine", "Sand"]
-          },
-          {
-            title: "🥥 Habitat Display (Foraged & Shells)",
-            items: ["Sugarcane", "Tomato", "Corn", "Banana", "Coconut", "Clam", "Scallop", "Oyster", "Classic Sea Turtle"]
-          },
-          {
-            title: "🐟 Aquarium Display (Seafood & Fish)",
-            items: ["Cod", "Fugu", "Kingfish", "Sea Bass", "Shrimp", "Swordfish"]
-          }
+          { title: "🌸 Diorama Display (Flowers & Gems)", items: ["Blue Falling Hydrangea", "Pink Hydrangea", "Purple Falling Hydrangea", "Red Falling Hydrangea", "White & Pink Falling Hydrangea", "Sunflower", "Aquamarine", "Shiny Aquamarine", "Sand"] },
+          { title: "🥥 Habitat Display (Foraged & Shells)", items: ["Sugarcane", "Tomato", "Corn", "Banana", "Coconut", "Clam", "Scallop", "Oyster", "Classic Sea Turtle"] },
+          { title: "🐟 Aquarium Display (Seafood & Fish)", items: ["Cod", "Fugu", "Kingfish", "Sea Bass", "Shrimp", "Swordfish"] }
         ]
       },
       {
         id: "room_forest_of_valor",
         biome: "Forest of Valor",
         sections: [
-          {
-            title: "🌸 Diorama Display (Flowers & Gems)",
-            items: ["Blue Bell Flower", "Purple Bell Flower", "Red Bell Flower", "White Bell Flower", "Yellow Bell Flower", "Orange Star Lily", "Emerald", "Shiny Emerald", "Hardwood", "Iron Ore"]
-          },
-          {
-            title: "🫐 Habitat Display (Foraged & Spices)",
-            items: ["Bell Pepper", "Canola", "Onion", "Blueberry", "Garlic", "Lemon", "Classic Raccoon", "Black Raccoon"]
-          },
-          {
-            title: "🐟 Aquarium Display (River Fish)",
-            items: ["Carp", "Perch", "Pike", "Rainbow Trout", "Sea Bass"]
-          }
+          { title: "🌸 Diorama Display (Flowers & Gems)", items: ["Blue Bell Flower", "Purple Bell Flower", "Red Bell Flower", "White Bell Flower", "Yellow Bell Flower", "Orange Star Lily", "Emerald", "Shiny Emerald", "Hardwood", "Iron Ore"] },
+          { title: "🫐 Habitat Display (Foraged & Spices)", items: ["Bell Pepper", "Canola", "Onion", "Blueberry", "Garlic", "Lemon", "Classic Raccoon", "Black Raccoon"] },
+          { title: "🐟 Aquarium Display (River Fish)", items: ["Carp", "Perch", "Pike", "Rainbow Trout", "Sea Bass"] }
         ]
       },
       {
         id: "room_glade_of_trust",
         biome: "Glade of Trust",
         sections: [
-          {
-            title: "🌸 Diorama Display (Marsh Flowers & Gems)",
-            items: ["Blue Marsh Milkweed", "Orange Marsh Milkweed", "Orange & Red Marsh Milkweed", "Purple Marsh Milkweed", "White Marsh Milkweed", "Citrine", "Shiny Citrine", "Clay"]
-          },
-          {
-            title: "🍄 Habitat Display (Swamp Crops & Harvests)",
-            items: ["Rice", "Spinach", "Okra", "Mushroom", "Cocoa Bean", "Coffee Bean", "Classic Crocodile", "Blue Crocodile"]
-          },
-          {
-            title: "🐟 Aquarium Display (Swamp Seafood & Fish)",
-            items: ["Cod", "Lobster", "Squid", "Tuna"]
-          }
+          { title: "🌸 Diorama Display (Marsh Flowers & Gems)", items: ["Blue Marsh Milkweed", "Orange Marsh Milkweed", "Orange & Red Marsh Milkweed", "Purple Marsh Milkweed", "White Marsh Milkweed", "Citrine", "Shiny Citrine", "Clay"] },
+          { title: "🍄 Habitat Display (Swamp Crops & Harvests)", items: ["Rice", "Spinach", "Okra", "Mushroom", "Cocoa Bean", "Coffee Bean", "Classic Crocodile", "Blue Crocodile"] },
+          { title: "🐟 Aquarium Display (Swamp Seafood & Fish)", items: ["Cod", "Lobster", "Squid", "Tuna"] }
         ]
       },
       {
         id: "room_sunlit_plateau",
         biome: "Sunlit Plateau",
         sections: [
-          {
-            title: "🌸 Diorama Display (Desert Flowers & Gems)",
-            items: ["Pink Bromeliad", "Red Bromeliad", "Orange Houseleek", "Pink Houseleek", "Ruby", "Shiny Ruby", "Sapphire", "Shiny Sapphire", "Vitalys Crystal", "Dry Wood"]
-          },
-          {
-            title: "🌶️ Habitat Display (Plateau Crops & Spices)",
-            items: ["Chili Pepper", "Cotton", "Zucchini", "Soya", "Cherry", "Vanilla", "Emerald Sunbird", "Golden Sunbird"]
-          },
-          {
-            title: "🐟 Aquarium Display (Vitalys & River Fish)",
-            items: ["Bass", "Carp", "Salmon", "Tilapia", "Walleye"]
-          }
+          { title: "🌸 Diorama Display (Desert Flowers & Gems)", items: ["Pink Bromeliad", "Red Bromeliad", "Orange Houseleek", "Pink Houseleek", "Ruby", "Shiny Ruby", "Sapphire", "Shiny Sapphire", "Vitalys Crystal", "Dry Wood"] },
+          { title: "🌶️ Habitat Display (Plateau Crops & Spices)", items: ["Chili Pepper", "Cotton", "Zucchini", "Soya", "Cherry", "Vanilla", "Emerald Sunbird", "Golden Sunbird"] },
+          { title: "🐟 Aquarium Display (Vitalys & River Fish)", items: ["Bass", "Carp", "Salmon", "Tilapia", "Walleye"] }
         ]
       },
       {
         id: "room_frosted_heights",
         biome: "Frosted Heights",
         sections: [
-          {
-            title: "🌸 Diorama Display (Passion Lilies & Gems)",
-            items: ["Black Passion Lily", "Blue Passion Lily", "Green Passion Lily", "Red Passion Lily", "White Passion Lily", "Amethyst", "Shiny Amethyst", "Tourmaline", "Shiny Tourmaline", "Snowball"]
-          },
-          {
-            title: "🧊 Habitat Display (Arctic Crops & Mint)",
-            items: ["Cucumber", "Eggplant", "Asparagus", "Gooseberry", "Mint", "Classic Fox", "Black Fox", "Blue Fox"]
-          },
-          {
-            title: "🐟 Aquarium Display (Icy Waters Fish)",
-            items: ["Crab", "Salmon", "Sea Bass", "Tilapia", "White Sturgeon"]
-          }
+          { title: "🌸 Diorama Display (Passion Lilies & Gems)", items: ["Black Passion Lily", "Blue Passion Lily", "Green Passion Lily", "Red Passion Lily", "White Passion Lily", "Amethyst", "Shiny Amethyst", "Tourmaline", "Shiny Tourmaline", "Snowball"] },
+          { title: "🧊 Habitat Display (Arctic Crops & Mint)", items: ["Cucumber", "Eggplant", "Asparagus", "Gooseberry", "Mint", "Classic Fox", "Black Fox", "Blue Fox"] },
+          { title: "🐟 Aquarium Display (Icy Waters Fish)", items: ["Crab", "Salmon", "Sea Bass", "Tilapia", "White Sturgeon"] }
         ]
       },
       {
         id: "room_forgotten_lands",
         biome: "Forgotten Lands",
         sections: [
-          {
-            title: "🌸 Diorama Display (Dark Flowers & Gems)",
-            items: ["Orange Nasturtium", "Red Nasturtium", "Yellow Nasturtium", "White Impatiens", "Diamond", "Shiny Diamond", "Dark Wood"]
-          },
-          {
-            title: "🎃 Habitat Display (Night Crops & Spices)",
-            items: ["Pumpkin", "Potato", "Leek", "Ginger", "Classic Raven", "Blue Raven", "Red Raven"]
-          },
-          {
-            title: "🐟 Aquarium Display (Abyssal Fish)",
-            items: ["Angelfish", "Cod", "Lancetfish", "Sole", "Squid", "Tuna"]
-          }
+          { title: "🌸 Diorama Display (Dark Flowers & Gems)", items: ["Orange Nasturtium", "Red Nasturtium", "Yellow Nasturtium", "White Impatiens", "Diamond", "Shiny Diamond", "Dark Wood"] },
+          { title: "🎃 Habitat Display (Night Crops & Spices)", items: ["Pumpkin", "Potato", "Leek", "Ginger", "Classic Raven", "Blue Raven", "Red Raven"] },
+          { title: "🐟 Aquarium Display (Abyssal Fish)", items: ["Angelfish", "Cod", "Lancetfish", "Sole", "Squid", "Tuna"] }
         ]
       }
     ];
+
+    // =========================================================================
+    // 2. GOOGLE SHEETS CSV LOADER & PARSERS (READ-ONLY)
+    // =========================================================================
+    function fetchSheetTab(tabName) {
+      const url = `https://docs.google.com/spreadsheets/d/${GOOGLE_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(tabName)}`;
+      return new Promise((resolve) => {
+        Papa.parse(url, {
+          download: true,
+          header: false,
+          skipEmptyLines: true,
+          complete: (results) => resolve(results.data || []),
+          error: (err) => {
+            console.warn(`Could not load sheet tab "${tabName}":`, err);
+            resolve([]);
+          }
+        });
+      });
+    }
+
+    function slugify(str) {
+      return String(str || "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    }
+
+    function detectCritterFamily(name) {
+      const lower = name.toLowerCase();
+      const families = Object.keys(CRITTER_APPROACH_BY_FAMILY).sort((a, b) => b.length - a.length);
+      for (const fam of families) {
+        if (lower.includes(fam.toLowerCase())) return fam;
+      }
+      const words = name.trim().split(/\s+/);
+      return words[words.length - 1] || "Critter";
+    }
+
+    async function loadCatalogFromGoogleSheets() {
+      const banner = document.getElementById("sheetLoadingBanner");
+      if (banner) {
+        banner.style.display = "block";
+        banner.innerHTML = "⏳ Syncing live game catalog from Google Sheets...";
+      }
+
+      const [
+        meals,
+        gems,
+        flowers,
+        crafting,
+        refined,
+        fishing,
+        ingredients,
+        characters,
+        foraging,
+        critters,
+        companions
+      ] = await Promise.all([
+        fetchSheetTab("Meals"),
+        fetchSheetTab("Gems"),
+        fetchSheetTab("Flowers"),
+        fetchSheetTab("Crafting"),
+        fetchSheetTab("Refined"),
+        fetchSheetTab("Fishing"),
+        fetchSheetTab("Ingredients"),
+        fetchSheetTab("Characters"),
+        fetchSheetTab("Foraging"),
+        fetchSheetTab("Critters"),
+        fetchSheetTab("Companions")
+      ]);
+
+      // --- A. BUILD MASTER ITEM DATABASE ---
+      const db = {};
+
+      // 1. Meals: [0: Name, 1: Ingredients, 2: Stars]
+      meals.slice(1).forEach(r => {
+        const name = (r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const ing = (r[1] || "").replace(/\n/g, " + ").trim();
+        const stars = (r[2] || "").trim();
+        db[name] = {
+          type: stars ? `Meal (${stars}★)` : "Meal",
+          info: ing ? `Cooking: ${ing}` : "Cooking Recipe"
+        };
+      });
+
+      // 2. Gems: [0: Image, 1: Name, 2: Sell Price, 3: Location]
+      gems.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const sell = (r[2] || "").trim();
+        const loc = (r[3] || "").replace(/\n/g, ", ").trim();
+        db[name] = {
+          type: name.toLowerCase().startsWith("shiny") ? "Gem (Rare)" : "Gem",
+          info: `Mining: ${loc || "Various Biomes"}${sell ? ` (Sell: ${sell} Coins)` : ""}`
+        };
+      });
+
+      // 3. Flowers: [0: Image, 1: Name, 2: Sell Price, 3: Max Spawns, 4: Location]
+      flowers.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const sell = (r[2] || "").trim();
+        const maxSpawn = (r[3] || "").trim();
+        const loc = (r[4] || "").replace(/\n/g, ", ").trim();
+        db[name] = {
+          type: "Flower",
+          info: `Foraging: ${loc || "Valley"}${maxSpawn ? ` (Max ${maxSpawn} spawn)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`
+        };
+      });
+
+      // 4. Crafting: [0: Image, 1: Name, 2: Recipe]
+      crafting.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const recipe = (r[2] || "").replace(/\n/g, " + ").trim();
+        db[name] = {
+          type: "Crafting",
+          info: recipe ? `Crafting Station: ${recipe}` : "Crafting Item"
+        };
+      });
+
+      // 5. Refined: [0: Image, 1: Name, 2: Category, 3: Sell, 4: Energy, 5: Recipe]
+      refined.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const cat = (r[2] || "Refined Material").trim();
+        const sell = (r[3] || "").trim();
+        const recipe = (r[5] || r[2] || "").replace(/\n/g, " + ").trim();
+        db[name] = {
+          type: cat,
+          info: `Crafting: ${recipe}${sell ? ` (Sell: ${sell} Coins)` : ""}`
+        };
+      });
+
+      // 6. Fishing: [0: Image, 1: Name, 2: Sell, 3: Energy, 4: Ripples, 5: Locations, 6: Cooking Ing]
+      fishing.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const sell = (r[2] || "").trim();
+        const ripple = (r[4] || "").trim();
+        const loc = (r[5] || "").replace(/\n/g, ", ").trim();
+        db[name] = {
+          type: "Fish / Seafood",
+          info: `Fishing: ${loc || "Water"}${ripple ? ` (${ripple} Ripple)` : ""}${sell ? ` | Sell: ${sell} Coins` : ""}`
+        };
+      });
+
+      // 7. Ingredients & Seeds + Build Goofy's Stalls automatically
+      const stallMap = {};
+      ingredients.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated")) return;
+        const cat = (r[2] || "Ingredient").trim();
+        const buy = (r[3] || "").trim();
+        const sell = (r[4] || "").trim();
+        const grow = (r[6] || "").trim();
+        const water = (r[7] || "").trim();
+        const yieldAmt = (r[8] || "").trim();
+        const loc = (r[9] || "").replace(/\n/g, ", ").trim();
+        const source = (r[10] || "Foraging / Stall").trim();
+
+        const extra = [];
+        if (grow && grow.toLowerCase() !== "n/a") extra.push(`Grow: ${grow}`);
+        if (water && water.toLowerCase() !== "n/a") extra.push(`Waters: ${water}`);
+        if (yieldAmt && yieldAmt.toLowerCase() !== "n/a") extra.push(`Yield: ${yieldAmt}`);
+        if (buy && buy.toLowerCase() !== "n/a") extra.push(`Buy: ${buy}`);
+
+        db[name] = {
+          type: cat,
+          info: `${source}: ${loc || "Valley"}${extra.length ? ` | ${extra.join(" | ")}` : ""}`
+        };
+
+        if (source.toLowerCase().includes("goofy") && loc) {
+          const biomeKey = loc.split(",")[0].trim();
+          if (!stallMap[biomeKey]) {
+            stallMap[biomeKey] = {
+              biome: biomeKey,
+              region: "Goofy's Stall",
+              items: []
+            };
+          }
+          stallMap[biomeKey].items.push({
+            name: name,
+            cost: buy ? `${buy} Coins${sell ? ` (Sell: ${sell})` : ""}` : (sell ? `Sell: ${sell} Coins` : ""),
+            growTime: grow && grow.toLowerCase() !== "n/a" ? grow : ""
+          });
+        }
+      });
+
+      // 8. Foraging tab (if populated separately)
+      foraging.slice(1).forEach(r => {
+        const name = (r[1] || r[0] || "").trim();
+        if (!name || name.startsWith("Last Updated") || db[name]) return;
+        const details = r.slice(2).filter(Boolean).join(" | ").replace(/\n/g, ", ");
+        db[name] = {
+          type: "Foraging",
+          info: details || "Foraged in the Valley"
+        };
+      });
+
+      itemDatabase = db;
+      stallsCatalog = Object.values(stallMap).sort((a, b) => a.biome.localeCompare(b.biome));
+
+      // --- B. BUILD CHARACTERS LIST (Col A: Name, Cols B-Y: 12:00 AM - 11:00 PM) ---
+      characterList = characters.slice(1)
+        .filter(r => r[0] && !String(r[0]).trim().startsWith("Last Updated"))
+        .map(r => {
+          const name = String(r[0]).trim();
+          const meta = CHARACTER_META[name] || {
+            id: slugify(name),
+            universe: "Dreamlight Valley",
+            img: `${name.replace(/ /g, "_")}.png`
+          };
+          const hourlySchedule = r.slice(1, 25).map(val => String(val || "").trim());
+          return {
+            id: meta.id,
+            name: name,
+            universe: meta.universe,
+            img: meta.img,
+            isCustomizableName: Boolean(meta.isCustomizableName),
+            hourlySchedule: hourlySchedule
+          };
+        });
+
+      // --- C. BUILD CRITTERS LIST ---
+      if (critters.length > 1) {
+        const cHeaders = critters[0].map(h => String(h || "").toLowerCase().trim());
+        const nameIdx = cHeaders.findIndex(h => h.includes("critter") || h === "name");
+        const resolvedNameIdx = nameIdx !== -1 ? nameIdx : (cHeaders[0] === "" && cHeaders.length > 1 ? 1 : 0);
+        const favIdx = cHeaders.findIndex(h => h.includes("favorite"));
+        const biomeIdx = cHeaders.findIndex(h => h.includes("biome") || h.includes("location") || h.includes("area"));
+
+        const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+        const dayColMap = {};
+        dayNames.forEach((dName, dNum) => {
+          const idx = cHeaders.findIndex(h => h.includes(dName));
+          if (idx !== -1) dayColMap[dNum] = idx;
+        });
+
+        crittersList = critters.slice(1)
+          .filter(r => r[resolvedNameIdx] && !String(r[resolvedNameIdx]).trim().startsWith("Last Updated"))
+          .map(r => {
+            const name = String(r[resolvedNameIdx]).trim();
+            const fav = favIdx !== -1 ? String(r[favIdx] || "").replace(/\n/g, ", ").trim() : "";
+            const biome = biomeIdx !== -1 ? String(r[biomeIdx] || "").replace(/\n/g, ", ").trim() : "Valley";
+            const family = detectCritterFamily(name);
+            const familyMeta = CRITTER_APPROACH_BY_FAMILY[family] || { liked: "Check Wiki", required: 2, method: "Approach carefully." };
+
+            const dayScheduleText = [];
+            const dayWindows = {};
+            const shortDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+            for (let d = 0; d < 7; d++) {
+              const colIdx = dayColMap[d];
+              const cellVal = colIdx !== undefined ? String(r[colIdx] || "").trim() : "";
+              if (cellVal) {
+                dayWindows[d] = cellVal;
+                dayScheduleText.push(`${shortDays[d]}: ${cellVal.replace(/\n/g, " & ")}`);
+              }
+            }
+
+            return {
+              id: slugify(name),
+              name: name,
+              family: family,
+              biome: biome,
+              fav: fav || "See Critter Type",
+              liked: familyMeta.liked,
+              required: familyMeta.required,
+              method: familyMeta.method,
+              time: dayScheduleText.length ? dayScheduleText.join(" | ") : "All Week",
+              dayWindows: dayWindows
+            };
+          });
+      }
+
+      // --- D. BUILD COMPANIONS & MOUNTS FROM COMPANIONS TAB ---
+      const parsedHorses = [];
+      const parsedCompanions = [];
+
+      companions.slice(1)
+        .filter(r => r[0] && !String(r[0]).trim().startsWith("Last Updated"))
+        .forEach(r => {
+          const name = String(r[0]).trim();
+          const assignable = String(r[1] || "").replace(/\n/g, ", ").trim();
+          const bonus = String(r[2] || "").replace(/\n/g, ", ").trim();
+          const id = slugify(name);
+          const img = `${name.replace(/ /g, "_")}.png`;
+
+          if (KNOWN_MOUNTS.has(name)) {
+            parsedHorses.push({
+              id: id,
+              name: name,
+              universe: assignable || "Mount",
+              img: img,
+              bondMax: 10,
+              trait: bonus || "Mount Companion",
+              method: assignable ? `Assignable to: ${assignable}` : "Daily grooming & treats."
+            });
+          } else {
+            parsedCompanions.push({
+              id: id,
+              name: name,
+              origin: assignable ? `Assignable: ${assignable}` : "All Villagers",
+              type: bonus || "Companion",
+              img: img
+            });
+          }
+        });
+
+      horsesCatalog = parsedHorses;
+      companionsCatalog = parsedCompanions;
+
+      // Populate Autocomplete Datalist & Universe Filter Dropdown
+      const datalist = document.getElementById("itemsDatalist");
+      if (datalist) {
+        datalist.innerHTML = "";
+        Object.keys(itemDatabase).sort().forEach(item => {
+          const option = document.createElement("option");
+          option.value = item;
+          datalist.appendChild(option);
+        });
+      }
+
+      const universeSelect = document.getElementById("universeFilter");
+      if (universeSelect) {
+        universeSelect.innerHTML = '<option value="all">All Universes</option>';
+        const uniqueUniverses = [...new Set(characterList.map(c => c.universe))].sort();
+        uniqueUniverses.forEach(uni => {
+          const opt = document.createElement("option");
+          opt.value = uni;
+          opt.innerText = uni;
+          universeSelect.appendChild(opt);
+        });
+      }
+
+      if (banner) {
+        banner.style.display = "none";
+      }
+    }
 
     function findItemInfo(name) {
       if (!name) return null;
@@ -1974,7 +1375,7 @@
     }
 
     // ==========================================
-    // 8. FIREBASE CLOUD SYNC & AUTH ENGINE
+    // 3. FIREBASE CLOUD SYNC & AUTH ENGINE
     // ==========================================
     const DEFAULT_FIREBASE_CONFIG = {
       apiKey: "AIzaSyBCKxB5j6-HKFXFgTIHhIkHTRW5aDUn1Ok",
@@ -2159,66 +1560,135 @@
     }
 
     // ==========================================
-    // 9. LOCATION & CRITTER CLOCK ENGINE
+    // 4. LIVE SCHEDULE & CRITTER CLOCK ENGINE (DRIVEN BY GOOGLE SHEETS)
     // ==========================================
+    const HOUR_LABELS = [
+      "12:00 AM", "1:00 AM", "2:00 AM", "3:00 AM", "4:00 AM", "5:00 AM",
+      "6:00 AM", "7:00 AM", "8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+      "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "4:00 PM", "5:00 PM",
+      "6:00 PM", "7:00 PM", "8:00 PM", "9:00 PM", "10:00 PM", "11:00 PM"
+    ];
+
+    function findNextActivityChange(hourly, currentHour) {
+      if (!hourly || hourly.length < 24) return "";
+      const currentVal = hourly[currentHour] || "Wandering/Home";
+      for (let offset = 1; offset <= 24; offset++) {
+        const nextHour = (currentHour + offset) % 24;
+        const nextVal = hourly[nextHour] || "Wandering/Home";
+        if (nextVal !== currentVal) {
+          return `Until ${HOUR_LABELS[nextHour]} (Next: ${nextVal})`;
+        }
+      }
+      return "All Day Schedule";
+    }
+
     function getCharacterLiveLocation(char, currentHour) {
-      if (char.customStatus) {
-        if (char.id === "remy") {
-          if (currentHour >= 18 && currentHour < 22) {
-            return { icon: "😴", headline: "Fast asleep inside their house", sub: `Sleep Schedule: ${char.sleep.text}`, cardClass: "loc-sleep", isAtRestaurant: false, searchTag: "asleep sleep house" };
-          }
-          return { icon: "🍳", headline: "Cooking inside Chez Remy Restaurant", sub: "Ready for restaurant meal orders", cardClass: "loc-restaurant", isAtRestaurant: true, searchTag: "restaurant cooking chez remy kitchen" };
-        }
-        if (char.id === "scrooge") {
-          return { icon: "💰", headline: "Inside Scrooge McDuck's Store at the Counter", sub: "Store Open 24/7", cardClass: "loc-store", isAtRestaurant: false, searchTag: "store scrooge counter" };
-        }
+      const sched = char.hourlySchedule || [];
+      const activity = (sched[currentHour] || "Wandering/Home").trim();
+      const nextSub = findNextActivityChange(sched, currentHour) || "Live Schedule from Characters Tab";
+
+      if (activity === "Home") {
+        return {
+          icon: "😴",
+          headline: "Inside their house / Asleep",
+          sub: nextSub,
+          cardClass: "loc-sleep",
+          isAtRestaurant: false,
+          searchTag: "asleep sleep house home"
+        };
+      }
+      if (activity === "Remy/Tiana") {
+        return {
+          icon: "🍽️",
+          headline: "At Chez Remy or Tiana's Palace eating inside the Restaurant",
+          sub: nextSub,
+          cardClass: "loc-restaurant",
+          isAtRestaurant: true,
+          searchTag: "restaurant dining chez remy tiana palace eating"
+        };
+      }
+      if (activity === "Scrooge") {
+        return {
+          icon: "🛍️",
+          headline: "Inside Scrooge McDuck's Store browsing items",
+          sub: nextSub,
+          cardClass: "loc-store",
+          isAtRestaurant: false,
+          searchTag: "scrooge store shopping browsing"
+        };
+      }
+      if (activity === "The Grand Exhibition") {
+        return {
+          icon: "🏛️",
+          headline: "Looking at exhibits in The Grand Exhibition",
+          sub: nextSub,
+          cardClass: "loc-exhibit",
+          isAtRestaurant: false,
+          searchTag: "grand exhibition museum exhibits"
+        };
       }
 
-      if (char.sleep.start !== -1) {
-        let isSleeping = (char.sleep.start < char.sleep.end) ? (currentHour >= char.sleep.start && currentHour < char.sleep.end) : (currentHour >= char.sleep.start || currentHour < char.sleep.end);
-        if (isSleeping) {
-          return { icon: "😴", headline: "Fast asleep inside their house", sub: `Sleep Schedule: ${char.sleep.text}`, cardClass: "loc-sleep", isAtRestaurant: false, searchTag: "asleep sleep house" };
-        }
-      }
+      return {
+        icon: "🚶",
+        headline: "Wandering the Valley or visiting their home",
+        sub: nextSub,
+        cardClass: "loc-awake",
+        isAtRestaurant: false,
+        searchTag: "valley awake wandering home"
+      };
+    }
 
-      for (let slot of char.restaurant) {
-        let isDining = (slot.start < slot.end) ? (currentHour >= slot.start && currentHour < slot.end) : (currentHour >= slot.start || currentHour < slot.end);
-        if (isDining) {
-          return { icon: "🍽️", headline: "At Chez Remy or Tiana's Palace eating inside the Restaurant", sub: `Dining Schedule: ${char.restaurantText}`, cardClass: "loc-restaurant", isAtRestaurant: true, searchTag: "restaurant dining chez remy tiana palace eating" };
-        }
-      }
-
-      if (char.scrooge && char.scrooge.length > 0) {
-        for (let sSlot of char.scrooge) {
-          if (currentHour >= sSlot.start && currentHour < sSlot.end) {
-            return { icon: "🛍️", headline: "Inside Scrooge McDuck's Store browsing items", sub: `Shopping Hours: ${char.scroogeText || 'Daytime'}`, cardClass: "loc-store", isAtRestaurant: false, searchTag: "scrooge store shopping browsing" };
-          }
-        }
-      }
-
-      return { icon: "🚶", headline: "Out and about wandering around the Valley", sub: `Next dining: ${char.restaurantText || 'None scheduled'}`, cardClass: "loc-awake", isAtRestaurant: false, searchTag: "valley awake wandering outside" };
+    function parseHourToken(token) {
+      const m = token.trim().match(/(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i);
+      if (!m) return null;
+      let hr = parseInt(m[1], 10);
+      const min = m[2] ? parseInt(m[2], 10) : 0;
+      const period = m[3].toUpperCase();
+      if (period === "AM" && hr === 12) hr = 0;
+      if (period === "PM" && hr !== 12) hr += 12;
+      return hr + (min / 60);
     }
 
     function checkCritterAvailability(critter, now) {
       const currentDay = now.getDay();
-      const currentHour = now.getHours();
-      let availableToday = false;
+      const currentTime = now.getHours() + (now.getMinutes() / 60);
+      const windowText = critter.dayWindows ? critter.dayWindows[currentDay] : "";
+
+      if (!windowText) {
+        return { availableNow: false, availableToday: false };
+      }
+
+      const lower = windowText.toLowerCase();
+      if (lower.includes("all day") || lower.includes("24")) {
+        return { availableNow: true, availableToday: true };
+      }
+
+      const ranges = windowText.split(/\n|&|,/).map(s => s.trim()).filter(Boolean);
       let availableNow = false;
 
-      critter.schedule.forEach(slot => {
-        if (slot.days.includes(currentDay)) {
-          availableToday = true;
-          if (currentHour >= slot.start && currentHour < slot.end) availableNow = true;
+      for (const r of ranges) {
+        const parts = r.split(/-|–|—/);
+        if (parts.length === 2) {
+          const start = parseHourToken(parts[0]);
+          let end = parseHourToken(parts[1]);
+          if (start !== null && end !== null) {
+            if (end === 0 && parts[1].toUpperCase().includes("AM")) end = 24;
+            if (start < end) {
+              if (currentTime >= start && currentTime < end) availableNow = true;
+            } else {
+              if (currentTime >= start || currentTime < end) availableNow = true;
+            }
+          }
         }
-      });
+      }
 
-      return { availableNow, availableToday };
+      return { availableNow, availableToday: true };
     }
 
     // ==========================================
-    // 10. RENDER ALL TABS
+    // 5. RENDER ALL TABS
     // ==========================================
-    function escapeHtml(str) { return (str || "").replace(/"/g, "&quot;"); }
+    function escapeHtml(str) { return String(str || "").replace(/"/g, "&quot;"); }
 
     function defaultCharState() {
       return { level: 0, role: "Unassigned", talk: false, scramble: false, gifts: ["", "", ""], giftDone: [false, false, false], customName: "", wantedMeal: "", mealServed: false };
@@ -2244,6 +1714,8 @@
         });
       } else if (sortOrder === "level") {
         sortedList.sort((a, b) => (parseInt(state.chars[b.id]?.level, 10) || 0) - (parseInt(state.chars[a.id]?.level, 10) || 0));
+      } else {
+        sortedList.sort((a, b) => a.universe.localeCompare(b.universe) || a.name.localeCompare(b.name));
       }
 
       sortedList.forEach(char => {
@@ -2363,7 +1835,7 @@
       }
       return `
         <img src="${imgUrl}" referrerpolicy="no-referrer" class="source-thumb" onerror="this.style.display='none'"/>
-        <div><span class="source-tag">[Custom Item]</span> Check Wiki for location.</div>
+        <div><span class="source-tag">[Custom Item]</span> Check Google Sheet or Wiki for location.</div>
       `;
     }
 
@@ -2382,7 +1854,7 @@
         return { ...crit, availableNow, availableToday, score };
       });
 
-      scoredCritters.sort((a, b) => b.score - a.score);
+      scoredCritters.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
 
       scoredCritters.forEach(crit => {
         const critState = state.critters[crit.id] || { fedToday: false, befriended: false, feedCount: 0 };
@@ -2475,6 +1947,11 @@
       container.innerHTML = "";
       const state = getStoredData();
 
+      if (horsesCatalog.length === 0) {
+        container.innerHTML = `<div style="color:var(--text-muted); padding:16px;">No mounts loaded yet from the Companions sheet.</div>`;
+        return;
+      }
+
       horsesCatalog.forEach(horse => {
         const hState = state.horses[horse.id] || { bondLvl: 0, groomed: false, fedTreat: false, saddleEquipped: false };
         const horseImg = getWikiImg(horse.img);
@@ -2509,8 +1986,8 @@
           </div>
 
           <div class="horse-badge-box">
-            <div><strong>🌟 Favorite Treat:</strong> <span style="color:var(--accent-green);">${horse.fav}</span></div>
-            <div><strong>🏇 Care & Bonding:</strong> ${horse.method}</div>
+            <div><strong>✨ Hangout Bonus:</strong> <span style="color:var(--accent-green);">${horse.trait}</span></div>
+            <div><strong>🏇 Assignment:</strong> ${horse.method}</div>
           </div>
 
           <div class="critter-progress-container">
@@ -2593,11 +2070,6 @@
             </div>
           </div>
 
-          <div class="stall-upgrades">
-            <div><strong>🔓 Unlock:</strong> ${stall.unlockCost}</div>
-            <div><strong>🔼 Tier 1:</strong> ${stall.upgrade1} &bull; <strong>Tier 2:</strong> ${stall.upgrade2}</div>
-          </div>
-
           <div class="stall-items-list">
             ${stall.items.map(item => `
               <div class="stall-item-pill">
@@ -2676,8 +2148,13 @@
       initializeMuseum();
     }
 
+    async function reloadSheetCatalog() {
+      await loadCatalogFromGoogleSheets();
+      renderAllTabs();
+    }
+
     // ==========================================
-    // 11. EVENT HANDLERS & STEPPERS
+    // 6. EVENT HANDLERS & STEPPERS (FIREBASE SAVES)
     // ==========================================
     window.editForgottenName = function(charId) {
       const state = getStoredData();
@@ -2952,7 +2429,7 @@
     };
 
     // ==========================================
-    // 12. REAL-TIME SEARCH ENGINE
+    // 7. REAL-TIME SEARCH ENGINE
     // ==========================================
     const searchInput = document.getElementById("globalSearch");
     const resultsPanel = document.getElementById("searchResultsPanel");
@@ -2988,8 +2465,8 @@
       });
 
       horsesCatalog.forEach(h => {
-        if (h.name.toLowerCase().includes(query) || h.universe.toLowerCase().includes(query) || h.fav.toLowerCase().includes(query)) {
-          matchedResults.push({ title: h.name, tag: `Mount (${h.universe})`, details: `Treat: ${h.fav} | Trait: ${h.trait}`, img: getWikiImg(h.img) });
+        if (h.name.toLowerCase().includes(query) || h.universe.toLowerCase().includes(query) || h.trait.toLowerCase().includes(query)) {
+          matchedResults.push({ title: h.name, tag: `Mount (${h.universe})`, details: `Bonus: ${h.trait}`, img: getWikiImg(h.img) });
         }
       });
 
@@ -3071,24 +2548,14 @@
       });
     }, 30000);
 
-    const datalist = document.getElementById("itemsDatalist");
-    Object.keys(itemDatabase).sort().forEach(item => {
-      const option = document.createElement("option");
-      option.value = item;
-      datalist.appendChild(option);
-    });
-
-    const universeSelect = document.getElementById("universeFilter");
-    const uniqueUniverses = [...new Set(characterList.map(c => c.universe))].sort();
-    uniqueUniverses.forEach(uni => {
-      const opt = document.createElement("option");
-      opt.value = uni;
-      opt.innerText = uni;
-      universeSelect.appendChild(opt);
-    });
-
-    initFirebase();
-    renderAllTabs();
+    // ==========================================
+    // 8. BOOT SEQUENCE: GOOGLE SHEETS -> FIREBASE
+    // ==========================================
+    (async function bootTracker() {
+      await loadCatalogFromGoogleSheets();
+      renderAllTabs();
+      initFirebase();
+    })();
   </script>
 </body>
 </html>
